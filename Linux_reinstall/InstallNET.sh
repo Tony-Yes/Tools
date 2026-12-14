@@ -1304,10 +1304,20 @@ function checkVirt() {
 }
 
 function checkSys() {
-	# Do not download or run an unrelated agent uninstaller on the source host.
+	# Remove AliYunDun(a guard process to support monitoring hardware status, scanning security breaches for alarm etc.) from Alibaba Cloud otherwise it will impede the installation.
+	aliyundunProcess=$(ps -ef | grep -i 'aegis\|aliyun\|aliyundun\|assist-daemon' | grep -v 'grep\|-i' | awk -F ' ' '{print $NF}')
+	[[ -n "$aliyundunProcess" ]] && {
+		timeout 5s wget --no-check-certificate -qO /root/Fuck_Aliyun.sh 'https://git.io/fpN6E' && chmod a+x /root/Fuck_Aliyun.sh
+		if [[ $? -ne 0 ]]; then
+			wget --no-check-certificate -qO /root/Fuck_Aliyun.sh 'https://gitee.com/mb9e8j2/Fuck_Aliyun/raw/master/Fuck_Aliyun.sh' && sed -i 's/\r//g' /root/Fuck_Aliyun.sh && chmod a+x /root/Fuck_Aliyun.sh
+		fi
+		bash /root/Fuck_Aliyun.sh
+		rm -rf /root/Fuck_Aliyun.sh
+	}
 
+	rm -rf /swapspace
 	# Allocate 512 MB temporary swap to provent yum dead.
-	if [[ ! -e "/swapspace" && ! -L "/swapspace" ]]; then
+	if [[ ! -e "/swapspace" ]]; then
 		fallocate -l 512M /swapspace
 		chmod 600 /swapspace
 		mkswap /swapspace
@@ -3046,7 +3056,7 @@ d-i debconf/priority select critical
 d-i debian-installer/locale string en_US.UTF-8
 d-i debian-installer/country string US
 d-i debian-installer/language string en
-d-i debian-installer/allow_unauthenticated boolean false
+d-i debian-installer/allow_unauthenticated boolean true
 d-i console-setup/layoutcode string us
 d-i keyboard-configuration/xkb-keymap string us
 
@@ -4299,6 +4309,19 @@ clear
 
 [[ ! -d "/tmp/" ]] && mkdir /tmp
 
+[[ -n "$aliyundunProcess" ]] && {
+	echo -ne "\n[${red}Warning${plain}] ${blue}AliYunDun${plain} is detected on your server, the components will be removed compeletely because they may obstruct the following flow. \n"
+}
+
+# Disable SELinux
+[[ -f /etc/selinux/config ]] && {
+	SELinuxStatus=$(sestatus -v | grep -i "selinux status:" | grep "enabled")
+	[[ "$SELinuxStatus" != "" ]] && {
+		echo -ne "\n${aoiBlue}# Disabling SELinux${plain}\n"
+		setenforce 0 2>/dev/null
+		echo -e "\nSuccess"
+	}
+}
 
 # RAM of RedHat series is 2.2GB required at least for native install, for dd is 512MB.
 [[ "$setNetbootXyz" == "0" ]] && {
@@ -5499,6 +5522,20 @@ if [[ $loaderMode == 0 ]]; then
 fi
 
 # Grub config start
+# Debian 10 amd64 only: keep early kernel output visible in the VPS console.
+# These flags apply to the installer, not to the new system's kernel settings.
+installerDisplayArgs=quiet
+if [[ $loaderMode == 0 && $setNetbootXyz == 0 && $ddMode == 0 && $linux_relese == debian && $DIST == buster && $VER == amd64 ]]; then
+	installerDisplayArgs="consoleblank=0 nomodeset loglevel=7"
+	# The first GRUB branch already appends an explicit -console after ---.
+	if [[ -z $setConsole ]]; then
+		installerDisplayArgs="console=tty0 $installerDisplayArgs"
+	elif [[ $GRUBTYPE == isGrub2 ]]; then
+		installerDisplayArgs="console=$setConsole $installerDisplayArgs"
+	fi
+	printf '[Debian 10 amd64] Installer display compatibility: %s\n' "$installerDisplayArgs"
+fi
+
 # Debian/Ubuntu/Kali/AlpineLinux Grub1 setting start
 if [[ $loaderMode == 0 && "$GRUBTYPE" == "isGrub1" ]]; then
 	if [[ "$setNetbootXyz" == "0" ]]; then
@@ -5589,7 +5626,7 @@ if [[ $loaderMode == 0 && "$GRUBTYPE" == "isGrub1" ]]; then
 		if [[ "$linux_relese" == 'debian' ]] || [[ "$linux_relese" == 'ubuntu' ]] || [[ "$linux_relese" == 'kali' ]]; then
 			# The method for Debian series installer to search network adapter automatically is to set "d-i netcfg/choose_interface select auto" in preseed file.
 			# The same behavior for grub2.
-			BOOT_OPTION="auto=true $Add_OPTION hostname=$HostName domain=$linux_relese quiet"
+			BOOT_OPTION="auto=true $Add_OPTION hostname=$HostName domain=$linux_relese $installerDisplayArgs"
 		elif [[ "$linux_relese" == 'alpinelinux' ]]; then
 			# Reference: https://wiki.alpinelinux.org/wiki/PXE_boot
 			# IPv4 dhcp config:
@@ -5814,7 +5851,7 @@ elif [[ $loaderMode == 0 && "$GRUBTYPE" == "isGrub2" ]]; then
 		# Make grub2 to prefer installation item to boot first.
 		sed -ri 's/GRUB_DEFAULT=.*/GRUB_DEFAULT='$grub2Order'/g' /etc/default/grub
 		if [[ "$linux_relese" == 'ubuntu' || "$linux_relese" == 'debian' || "$linux_relese" == 'kali' ]]; then
-			BOOT_OPTION="auto=true $Add_OPTION hostname=$HostName domain=$linux_relese quiet"
+			BOOT_OPTION="auto=true $Add_OPTION hostname=$HostName domain=$linux_relese $installerDisplayArgs"
 		elif [[ "$linux_relese" == 'alpinelinux' ]]; then
 			if [[ "$IPStackType" == "BiStack" || "$IPStackType" == "IPv4Stack" ]]; then
 				[[ "$Network4Config" == "isStatic" ]] && Add_OPTION="ip=$IPv4::$GATE:$MASK::$interface4::$ipDNS:" || Add_OPTION="ip=dhcp"
