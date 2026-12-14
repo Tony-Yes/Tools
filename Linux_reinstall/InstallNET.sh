@@ -371,6 +371,14 @@ while [[ $# -ge 1 ]]; do
 	esac
 done
 
+# Fail before changing the host: no bundled EL10 cloud image exists.
+if [[ ${useCloudImage:-0} == 1 && -z $tmpURL && ${tmpDIST%%[.-]*} == 10 ]]; then
+	case "$Relese" in
+	RockyLinux|AlmaLinux|CentOS)
+		die "$Relese 10: no default cloud image. Remove --cloudimage for native installation, or supply a compatible image with -dd URL." ;;
+	esac
+fi
+
 # Check Root
 [[ "$EUID" -ne '0' || $(id -u) != '0' ]] && echo -ne "\n[${red}Error${plain}] This script must be executed as root!\n\nTry to type:\n${yellow}sudo -s\n${plain}\nAfter entering the password, switch to root dir to execute this script:\n${yellow}cd ~${plain}\n\n" && exit 1
 
@@ -1543,6 +1551,7 @@ function checkDIST() {
 		SpikCheckDIST='0'
 		DIST="$(echo "$tmpDIST" | sed -r 's/(.*)/\L\1/')"
 		DebianDistNum="${DIST}"
+		[[ $DIST == buster ]] && DebianDistNum=10
 		echo "$DIST" | grep -q '[0-9]'
 		[[ $? -eq '0' ]] && {
 			isDigital="$(echo "$DIST" | grep -o '[\.0-9]\{1,\}' | sed -n '1h;1!H;$g;s/\n//g;$p' | cut -d'.' -f1)"
@@ -2922,7 +2931,12 @@ function DebianPreseedProcess() {
 	if [[ "$setAutoConfig" == "1" ]]; then
 		# Debian security mirror of Tsinghua University: https://mirrors.tuna.tsinghua.edu.cn/help/debian/
 		if [[ "$linux_relese" == 'debian' ]]; then
-			[[ "$IsCN" == "cn" ]] && debianSecurityMirror="mirrors.tuna.tsinghua.edu.cn" || debianSecurityMirror="security.debian.org"
+			if [[ "$DIST" == bullseye || "$DIST" == buster ]]; then
+				# Buster and Bullseye security packages are served by the archive.
+				debianSecurityMirror="archive.debian.org"
+			else
+				[[ "$IsCN" == "cn" ]] && debianSecurityMirror="mirrors.tuna.tsinghua.edu.cn" || debianSecurityMirror="security.debian.org"
+			fi
 		fi
 		# Debian linux cloud kernel only include drivers of network adapter can reduce resource usage for most virtual servers.
 		# If target system need to set a raid recipe, to make sure to support more disk controllers, cloud kernel should not be installed.
@@ -4475,11 +4489,7 @@ elif [[ "$targetRelese" == Windows || ( -z "$targetRelese" && "$ddMode" == 1 ) ]
 else
 	echo "$sshPORT"
 	echo "root"
-	if [[ $generatedPassword == 1 ]]; then
-		printf 'Generated password (save before reboot): %s\n' "$tmpWORD"
-	else
-		printf '%s\n' "$tmpWORD"
-	fi
+	printf '%s\n' "$tmpWORD"
 fi
 
 unset tmpWORD
