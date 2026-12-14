@@ -2927,6 +2927,38 @@ function DebianModifiedPreseed() {
 	fi
 }
 
+# Add off-subnet routes once after d-i configures the network, not on every
+# debconf call. Never overwrite ethdetect, a working default, or another NIC's route.
+function installNetcfgRoutes() {
+	local post="$bootWork/boot/var/lib/dpkg/info/netcfg.postinst" fam=$1 nic=$2 gateway=$3
+	local hostbits defaultNet
+	case $fam in
+		4) hostbits=32; defaultNet=0.0.0.0/0 ;;
+		6) hostbits=128; defaultNet=::/0 ;;
+		*) die 'Invalid network family.' ;;
+	esac
+	[[ $nic =~ ^[a-zA-Z0-9_.:-]+$ && $gateway =~ ^[a-fA-F0-9.:]+$ ]] || die 'Invalid installer interface or gateway.'
+	[[ -f $post && ! -L $post && $(cat "$post") == $'#!/bin/sh\nexec netcfg' ]] || die 'Unexpected netcfg.postinst; cannot safely attach off-subnet routes.'
+	# Preserve netcfg failures, including Back. Keep values separate from shell code.
+	{
+		printf '%s\n' '#!/bin/sh' 'netcfg || exit $?' "family=-$fam" "dev=$nic" "gateway=$gateway" "hostbits=$hostbits" "defaultNet=$defaultNet"
+		cat <<'INSTALLNET_ROUTES'
+# netcfg already installed the address and resolvers. Query exact prefixes so
+# a connected subnet does not count as a host route. Retry only missing routes.
+host=$(ip "$family" route show to exact "$gateway/$hostbits") || exit 1
+if [ -z "$host" ]; then
+    ip "$family" route add "$gateway/$hostbits" dev "$dev" || exit 1
+fi
+current=$(ip "$family" route show to exact "$defaultNet") || exit 1
+if [ -z "$current" ]; then
+    ip "$family" route add default via "$gateway" dev "$dev" onlink || exit 1
+fi
+exit 0
+INSTALLNET_ROUTES
+	} >"$post" || die 'Cannot write installer network hook.'
+	chmod 755 "$post" && bash -n "$post" || die 'Invalid installer network hook.'
+}
+
 function DebianPreseedProcess() {
 	if [[ "$setAutoConfig" == "1" ]]; then
 		# Debian security mirror of Tsinghua University: https://mirrors.tuna.tsinghua.edu.cn/help/debian/
@@ -2953,7 +2985,6 @@ function DebianPreseedProcess() {
 		# Despite VMware and Virtualbox are some kinds of virtualizations but Cloud kernel isn't suitable for them otherwise Debian series will meet a fatal when booting into the newly installed system.
 		[[ -n "$setRaid" || "$ddMode" == '1' || -n $(echo $virtWhat | grep -io 'vmware\|virtualbox') ]] && AddCloudKernel=""
 		ddWindowsEarlyCommandsOfAnna='anna-install ntfs-3g-udeb wget-udeb'
-		tmpDdWinsEarlyCommandsOfAnna="$ddWindowsEarlyCommandsOfAnna"
 		setNormalRecipe "$linux_relese" "$disksNum" "$setSwap" "$setDisk" "$partitionTable" "$setFileSystem" "$EfiSupport" "$diskCapacity" "$IncDisk" "$AllDisks"
 		setRaidRecipe "$setRaid" "$disksNum" "$AllDisks" "$linux_relese"
 		# Debian 11 and former versions couldn't accept irregular IPv6 format configs, they can only be recognized by Debian 12+ and Kali, dd mode(base system is Debian 12) prefer IPv4 to config network.
@@ -2965,33 +2996,13 @@ function DebianPreseedProcess() {
 				interfaceSelect="$interface4"
 			fi
 		fi
-		# A valid method to add an irregular gateway by force:
-		# This method aims to hack IPv4 network service and add IPv4 route by force in busybox, so we need to assign "none" for "d-i netcfg/get_gateway string" to avoid Debian installer report "unreachable gateway",
-		# don't forget to write IPv4 gateway back in "d-i preseed/late_command" stage.
-		# Reference: https://lab.civicrm.org/infra/ops/blob/master/ansible/roles/kvm-server/templates/etc/preseeds/host/preseed.cfg
-		#
-		# Reserved empty variables for engineering debugging, if you are not known them well, don't uncomment with them!
-		# BurnIrregularIpv4Status='1'
-		# ipPrefix=""
-		# MASK=""
+		# netcfg cannot validate gateways outside the subnet. Supply the route
+		# after netcfg succeeds; keep the real gateway for the installed system.
 		[[ "$Network4Config" == "isDHCP" ]] && BurnIrregularIpv4Status='0'
 		[[ "$BurnIrregularIpv4Status" == "1" ]] && {
 			actualIp4Gate="$GATE"
 			GATE="none"
-			if [[ "$IPStackType" == "IPv4Stack" ]]; then
-				writeDnsByForce='echo '\''nameserver '$ipDNS1''\'' > /etc/resolv.conf && echo '\''nameserver '$ipDNS2''\'' >> /etc/resolv.conf'
-			elif [[ "$IPStackType" == "BiStack" ]]; then
-				writeDnsByForce='echo '\''nameserver '$ipDNS1''\'' > /etc/resolv.conf && echo '\''nameserver '$ip6DNS1''\'' >> /etc/resolv.conf && echo '\''nameserver '$ipDNS2''\'' >> /etc/resolv.conf && echo '\''nameserver '$ip6DNS2''\'' >> /etc/resolv.conf'
-			fi
-			# If subnet of some machines of IPv4 config is "32"(255.255.255.255) means the intranet range is smallest, just including the server itself,
-			# the "onlink" must be included in command of adding gateway(route) by force via soft hack, for example:
-			#
-			# ip route add default via 10.0.0.1 dev eth0 onlink
-			#
-			# to tell the networking service that the gateway of "10.0.0.1" will serve the device of network adapter "eth0" via "onlink" by IPv4 stack protocol
-			# because "onlink" stipulates networking to establish a connection from local to gateway by "arp" directly without creating any area of intranet.
-			[[ "$ddMode" == '0' ]] && tmpDdWinsEarlyCommandsOfAnna=''
-			BurnIrregularIpv4ByForce=$(echo -e 'd-i preseed/early_command string ip link set dev '$interface4' up; ip addr add '$IPv4'/'$ipPrefix' dev '$interface4'; echo "(ip route add '$actualIp4Gate' dev '$interface4' || true) && (ip route add default via '$actualIp4Gate' dev '$interface4' onlink || true) && '$writeDnsByForce'" > /bin/ethdetect; echo "(test -x /bin/ethdetect && /bin/ethdetect) || true" >> /usr/share/debconf/confmodule; '$tmpDdWinsEarlyCommandsOfAnna'')
+			interfaceSelect="$interface4"
 		}
 		# Prefer to use IPv4 stack to config networking.
 		if [[ "$IPStackType" == "IPv4Stack" ]] || [[ "$IPStackType" == "BiStack" && "$BiStackPreferIpv6Status" != "1" ]]; then
@@ -3003,10 +3014,14 @@ function DebianPreseedProcess() {
 		fi
 		# The similar principle as hacking IPv4.
 		[[ "$BurnIrregularIpv6Status" == "1" ]] && {
-			writeDnsByForce='echo '\''nameserver '$ip6DNS1''\'' > /etc/resolv.conf && echo '\''nameserver '$ip6DNS2''\'' >> /etc/resolv.conf'
-			BurnIrregularIpv6ByForce=$(echo -e 'd-i preseed/early_command string ip link set dev '$interface6' up; ip -6 addr add '$ip6Addr'/'$actualIp6Prefix' dev '$interface6'; echo "(ip -6 route add '$ip6Gate' dev '$interface6' || true) && (ip -6 route add default via '$ip6Gate' dev '$interface6' onlink || true) && '$writeDnsByForce'" > /bin/ethdetect; echo "(test -x /bin/ethdetect && /bin/ethdetect) || true" >> /usr/share/debconf/confmodule;')
+			interfaceSelect="$interface6"
 			NetConfigManually=$(echo -e "d-i netcfg/disable_autoconfig boolean true\nd-i netcfg/dhcp_failed note\nd-i netcfg/dhcp_options select Configure network manually\nd-i netcfg/get_ipaddress string $ip6Addr\nd-i netcfg/get_netmask string $ip6Subnet\nd-i netcfg/get_gateway string none\nd-i netcfg/get_nameservers string $ip6DNS\nd-i netcfg/no_default_route boolean true\nd-i netcfg/confirm_static boolean true")
 		}
+		if [[ $BurnIrregularIpv6Status == 1 ]]; then
+			installNetcfgRoutes 6 "$interface6" "$ip6Gate"
+		elif [[ $BurnIrregularIpv4Status == 1 ]]; then
+			installNetcfgRoutes 4 "$interface4" "$actualIp4Gate"
+		fi
 		# Debian installer can only identify the full IPv6 address of IPv6 mask,
 		# so we need to covert IPv6 prefix shortening from "0-128" to whole IPv6 address.
 		# The result of "$ip6Subnet" is calculated by function "ipv6SubnetCalc".
@@ -3064,8 +3079,6 @@ ${AddCloudKernel}
 d-i netcfg/choose_interface select $interfaceSelect
 ${NetConfigManually}
 d-i hw-detect/load_firmware boolean true
-${BurnIrregularIpv4ByForce}
-${BurnIrregularIpv6ByForce}
 
 ### Mirror settings
 d-i mirror/country string manual
@@ -4932,11 +4945,6 @@ if [[ "$linux_relese" == 'debian' ]] || [[ "$linux_relese" == 'kali' ]] || [[ "$
 		printf '%s\n' 'd-i partman/early_command string /bin/sh /installnet-dd; echo "DD stopped - inspect console; DO NOT reboot" >/dev/console; while :; do sleep 60; done' >>"${bootWork}/boot/preseed.cfg" || die 'Cannot set DD handler.'
 		grep -q '^d-i partman/early_command string /bin/sh /installnet-dd;' "${bootWork}/boot/preseed.cfg" || die 'Missing DD handler.'
 	fi
-	# Commands of "d-i preseed/early_command" in "preseed.cfg" can only appear at one time, otherwise if there are two or more "preseed/early_command" in one preseed,
-	# Debian installer can only execute one of them instead of running all of them because soft hack for irregular IPv4 configs and dd Windows will all using "preseed/early_command".
-	[[ "$BurnIrregularIpv4Status" == "1" ]] && {
-		sed -i '/early_command string anna-install/d' "${bootWork}/boot/preseed.cfg"
-	}
 elif [[ "$linux_relese" == 'alpinelinux' ]]; then
 	alpineArchitecture="$VER"
 	# Enable IPv6
