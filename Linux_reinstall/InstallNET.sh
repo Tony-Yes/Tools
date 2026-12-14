@@ -2,7 +2,7 @@
 ##
 ## License: GPL
 ## It can reinstall Debian, Ubuntu, Kali, AlpineLinux, CentOS, AlmaLinux, RockyLinux, Fedora and Windows OS via network automatically without any other external measures and manual operations.
-## Linux root password is generated unless explicitly provided.
+## Local bugfix build of 2b95e296. Linux: use -pwd or save the generated password.
 ## Written By MoeClub.org
 ## Blog: https://moeclub.org
 ## Modified By 秋水逸冰
@@ -32,7 +32,7 @@ plain='\033[0m'
 export tmpVER=''
 export tmpDIST=''
 export tmpURL=''
-export tmpWORD=''
+tmpWORD=''  # Do not export credentials to child processes.
 export tmpMirror=''
 export tmpDHCP=''
 export targetRelese=''
@@ -63,7 +63,6 @@ export tmpSetIPv6=''
 export setIPv6='1'
 export setRaid=''
 export setDisk=''
-checkDisksOnly=0
 export swapSpace='0'
 export partitionTable='mbr'
 export fileSystem=''
@@ -94,25 +93,12 @@ export FirmwareImage=''
 export AddNum='1'
 export DebianModifiedProcession=''
 
-case "${1:-}" in
-    --version) printf '%s\n' 'InstallNET compatibility preview 2026.12.12'; exit 0 ;;
-    --help|-h)
-        cat <<'INSTALLNET_HELP'
-InstallNET compatibility preview 2026.12.12
-Usage: bash InstallNET.sh -debian [13] [options]
-Targets: -debian -ubuntu -kali -alpine -centos -rocky -alma -fedora -windows
-Images: -dd/--image URL, -filetype gz|xz|raw
-Storage: -setdisk DEVICE|all, -raid 0|1|5|6|10, -partition mbr|gpt
-Read-only storage preview: --check-disks
-Accounts: -pwd PASSWORD, -port PORT, -hostname HOSTNAME
-Other: -mirror URL, --network MODE, --loader, --allbymyself, -netbootxyz
-Native RAID replaces the contents of the selected member disks.
-INSTALLNET_HELP
-        exit 0
-        ;;
-esac
-
+die() { printf '[Error] %s\n' "$*" >&2; exit 1; }
 while [[ $# -ge 1 ]]; do
+	case $1 in
+	-setdisk|-dd|--image|-filetype|-pwd|-password|-port|-raid)
+		[[ $# -ge 2 && -n $2 ]] || die "Missing value for $1" ;;
+	esac
 	case $1 in
 	-architecture)
 		shift
@@ -122,85 +108,58 @@ while [[ $# -ge 1 ]]; do
 	-debian | -Debian)
 		shift
 		Relese='Debian'
-		tmpDIST=''
-		if [[ $# -gt 0 && "$1" != -* ]]; then
-			tmpDIST="$1"
-			shift
-		fi
+		tmpDIST="$1"
+		shift
 		;;
 	-ubuntu | -Ubuntu)
 		shift
 		ddMode='1'
+		finalDIST="$1"
 		targetRelese='Ubuntu'
-		finalDIST=''
-		if [[ $# -gt 0 && "$1" != -* ]]; then
-			finalDIST="$1"
-			shift
-		fi
+		shift
 		;;
 	-kali | -Kali)
 		shift
 		Relese='Kali'
-		tmpDIST=''
-		if [[ $# -gt 0 && "$1" != -* ]]; then
-			tmpDIST="$1"
-			shift
-		fi
+		tmpDIST="$1"
+		shift
 		;;
 	-centos | -CentOS | -cent | -Cent)
 		shift
 		Relese='CentOS'
-		tmpDIST=''
-		if [[ $# -gt 0 && "$1" != -* ]]; then
-			tmpDIST="$1"
-			shift
-		fi
+		tmpDIST="$1"
+		shift
 		;;
 	-rocky | -rockylinux | -RockyLinux)
 		shift
 		Relese='RockyLinux'
-		tmpDIST=''
-		if [[ $# -gt 0 && "$1" != -* ]]; then
-			tmpDIST="$1"
-			shift
-		fi
+		tmpDIST="$1"
+		shift
 		;;
 	-alma | -almalinux | -AlmaLinux)
 		shift
 		Relese='AlmaLinux'
-		tmpDIST=''
-		if [[ $# -gt 0 && "$1" != -* ]]; then
-			tmpDIST="$1"
-			shift
-		fi
+		tmpDIST="$1"
+		shift
 		;;
 	-fedora | -Fedora)
 		shift
 		Relese='Fedora'
-		tmpDIST=''
-		if [[ $# -gt 0 && "$1" != -* ]]; then
-			tmpDIST="$1"
-			shift
-		fi
+		tmpDIST="$1"
+		shift
 		;;
 	-alpine | -alpinelinux | -AlpineLinux | -alpineLinux)
 		shift
 		Relese='AlpineLinux'
-		tmpDIST=''
-		if [[ $# -gt 0 && "$1" != -* ]]; then
-			tmpDIST="$1"
-			shift
-		fi
+		tmpDIST="$1"
+		shift
 		;;
 	-win | -windows)
 		shift
 		ddMode='1'
+		finalDIST="$1"
 		targetRelese='Windows'
-		finalDIST=''
-		if [[ $# -gt 0 && "$1" != -* ]]; then
-			finalDIST="$1"
-			shift
-		fi
+		shift
 		;;
 	-lang | -language)
 		shift
@@ -262,11 +221,7 @@ while [[ $# -ge 1 ]]; do
 		;;
 	--network)
 		shift
-		case "${1,,}" in
-		dhcp|auto|automatic|true|yes|1) tmpDHCP=dhcp ;;
-		static|manual|none|false|no|0) tmpDHCP=static ;;
-		*) printf '%s\n' '--network requires dhcp or static.' >&2; exit 1 ;;
-		esac
+		tmpDHCP="$1"
 		shift
 		;;
 	--adapter)
@@ -281,10 +236,6 @@ while [[ $# -ge 1 ]]; do
 	--autoplugadapter)
 		shift
 		autoPlugAdapter="$1"
-		shift
-		;;
-	--check-disks)
-		checkDisksOnly=1
 		shift
 		;;
 	--loader)
@@ -317,19 +268,11 @@ while [[ $# -ge 1 ]]; do
 		shift
 		;;
 	-raid)
-		if [[ -z "$2" || "$2" == -* ]]; then
-			printf '%s\n' '-raid requires a RAID level.' >&2
-			exit 1
-		fi
 		shift
 		setRaid="$1"
 		shift
 		;;
 	-setdisk)
-		if [[ -z "$2" || "$2" == -* ]]; then
-			printf '%s\n' '-setdisk requires a whole-disk name or all.' >&2
-			exit 1
-		fi
 		shift
 		setDisk="$1"
 		shift
@@ -433,7 +376,6 @@ done
 
 # Ping delay to YouTube($2), Instagram($3), Wikipedia($4) and BBC($5), support both IPv4 and IPv6 access, $1 is $IPStackType
 function checkCN() {
-	local tmpIsCN=""
 	for TestUrl in "$2" "$3" "$4" "$5"; do
 		# "rtt" result of ping command of Alpine Linux is "round-trip" and it can't handle "sed -n" well.
 		IPv4PingDelay=$(ping -4 -c 2 -w 2 "$TestUrl" | grep "rtt\|round-trip" | cut -d'/' -f5 | awk -F'.' '{print $NF}' | sed -E '/^[0-9]\+\(\.[0-9]\+\)\?$/p')
@@ -496,9 +438,9 @@ function dependence() {
 
 function selectMirror() {
 	[ $# -ge 3 ] || exit 1
-	Relese="${1,,}"
-	DIST="${2,,}"
-	VER="${3,,}"
+	Relese=$(echo "$1" | sed -r 's/(.*)/\L\1/')
+	DIST=$(echo "$2" | sed 's/\ //g' | sed -r 's/(.*)/\L\1/')
+	VER=$(echo "$3" | sed 's/\ //g' | sed -r 's/(.*)/\L\1/')
 	New=$(echo "$4" | sed 's/\ //g')
 	[ -n "$Relese" ] && [ -n "$DIST" ] && [ -n "$VER" ] || exit 1
 	if [ "$Relese" == "debian" ] || [ "$Relese" == "ubuntu" ] || [ "$Relese" == "kali" ]; then
@@ -520,28 +462,17 @@ function selectMirror() {
 	mirrorStatus=0
 	declare -A MirrorBackup
 	if [[ "$IsCN" == "cn" ]]; then
-		MirrorBackup=(["debian0"]="" ["debian1"]="https://mirror.sjtu.edu.cn/debian" ["debian2"]="http://mirror.nju.edu.cn/debian" ["debian3"]="https://mirrors.tuna.tsinghua.edu.cn/debian" ["debian4"]="https://mirrors.aliyun.com/debian-archive/debian" ["ubuntu0"]="" ["ubuntu1"]="https://mirrors.ustc.edu.cn/ubuntu" ["ubuntu2"]="http://mirrors.xjtu.edu.cn/ubuntu" ["kali0"]="" ["kali1"]="https://mirrors.tuna.tsinghua.edu.cn/kali" ["kali2"]="http://mirrors.zju.edu.cn/kali" ["alpinelinux0"]="" ["alpinelinux1"]="http://mirror.nju.edu.cn/alpine" ["alpinelinux2"]="http://mirrors.tuna.tsinghua.edu.cn/alpine" ["centos0"]="" ["centos1"]="https://mirrors.ustc.edu.cn/centos-stream" ["centos2"]="https://mirrors.bfsu.edu.cn/centos-stream" ["centos3"]="https://mirrors.tuna.tsinghua.edu.cn/centos" ["centos4"]="http://mirror.nju.edu.cn/centos-altarch" ["centos5"]="https://mirrors.tuna.tsinghua.edu.cn/centos-vault" ["fedora0"]="" ["fedora1"]="https://mirrors.tuna.tsinghua.edu.cn/fedora" ["fedora2"]="https://mirrors.bfsu.edu.cn/fedora" ["rockylinux0"]="" ["rockylinux1"]="http://mirror.nju.edu.cn/rocky" ["rockylinux2"]="http://mirrors.sdu.edu.cn/rocky" ["almalinux0"]="" ["almalinux1"]="https://mirror.sjtu.edu.cn/almalinux" ["almalinux2"]="http://mirrors.neusoft.edu.cn/almalinux")
+		MirrorBackup=(["debian0"]="" ["debian1"]="http://mirror.sjtu.edu.cn/debian" ["debian2"]="http://mirror.nju.edu.cn/debian" ["debian3"]="https://mirrors.tuna.tsinghua.edu.cn/debian" ["debian4"]="https://mirrors.aliyun.com/debian-archive/debian" ["ubuntu0"]="" ["ubuntu1"]="https://mirrors.ustc.edu.cn/ubuntu" ["ubuntu2"]="http://mirrors.xjtu.edu.cn/ubuntu" ["kali0"]="" ["kali1"]="https://mirrors.tuna.tsinghua.edu.cn/kali" ["kali2"]="http://mirrors.zju.edu.cn/kali" ["alpinelinux0"]="" ["alpinelinux1"]="http://mirror.nju.edu.cn/alpine" ["alpinelinux2"]="http://mirrors.tuna.tsinghua.edu.cn/alpine" ["centos0"]="" ["centos1"]="https://mirrors.ustc.edu.cn/centos-stream" ["centos2"]="https://mirrors.bfsu.edu.cn/centos-stream" ["centos3"]="https://mirrors.tuna.tsinghua.edu.cn/centos" ["centos4"]="http://mirror.nju.edu.cn/centos-altarch" ["centos5"]="https://mirrors.tuna.tsinghua.edu.cn/centos-vault" ["fedora0"]="" ["fedora1"]="https://mirrors.tuna.tsinghua.edu.cn/fedora" ["fedora2"]="https://mirrors.bfsu.edu.cn/fedora" ["rockylinux0"]="" ["rockylinux1"]="http://mirror.nju.edu.cn/rocky" ["rockylinux2"]="http://mirrors.sdu.edu.cn/rocky" ["almalinux0"]="" ["almalinux1"]="https://mirror.sjtu.edu.cn/almalinux" ["almalinux2"]="http://mirrors.neusoft.edu.cn/almalinux")
 	else
-		MirrorBackup=(["debian0"]="" ["debian1"]="https://deb.debian.org/debian" ["debian2"]="http://mirrors.ocf.berkeley.edu/debian" ["debian3"]="http://ftp.yz.yamagata-u.ac.jp/pub/linux/debian" ["debian4"]="http://archive.debian.org/debian" ["ubuntu0"]="" ["ubuntu1"]="http://archive.ubuntu.com/ubuntu" ["ubuntu2"]="http://ports.ubuntu.com" ["kali0"]="" ["kali1"]="https://mirrors.ocf.berkeley.edu/kali" ["kali2"]="http://ftp.yz.yamagata-u.ac.jp/pub/linux/kali" ["alpinelinux0"]="" ["alpinelinux1"]="https://dl-cdn.alpinelinux.org/alpine" ["alpinelinux2"]="https://mirrors.edge.kernel.org/alpine" ["centos0"]="" ["centos1"]="https://mirror.stream.centos.org" ["centos2"]="http://mirrors.ocf.berkeley.edu/centos-stream" ["centos3"]="http://mirror.centos.org/centos" ["centos4"]="http://mirror.centos.org/altarch" ["centos5"]="http://vault.centos.org" ["fedora0"]="" ["fedora1"]="https://mirrors.rit.edu/fedora/fedora/linux" ["fedora2"]="http://ftp.iij.ad.jp/pub/linux/Fedora/fedora/linux" ["rockylinux0"]="" ["rockylinux1"]="https://download.rockylinux.org/pub/rocky" ["rockylinux2"]="http://mirrors.iu13.net/rocky" ["almalinux0"]="" ["almalinux1"]="https://repo.almalinux.org/almalinux" ["almalinux2"]="http://ftp.iij.ad.jp/pub/linux/almalinux")
+		MirrorBackup=(["debian0"]="" ["debian1"]="https://deb.debian.org/debian" ["debian2"]="http://mirrors.ocf.berkeley.edu/debian" ["debian3"]="http://ftp.yz.yamagata-u.ac.jp/pub/linux/debian" ["debian4"]="http://archive.debian.org/debian" ["ubuntu0"]="" ["ubuntu1"]="http://archive.ubuntu.com/ubuntu" ["ubuntu2"]="http://ports.ubuntu.com" ["kali0"]="" ["kali1"]="https://mirrors.ocf.berkeley.edu/kali" ["kali2"]="http://ftp.yz.yamagata-u.ac.jp/pub/linux/kali" ["alpinelinux0"]="" ["alpinelinux1"]="http://dl-cdn.alpinelinux.org/alpine" ["alpinelinux2"]="https://mirrors.edge.kernel.org/alpine" ["centos0"]="" ["centos1"]="http://mirror.stream.centos.org" ["centos2"]="http://mirrors.ocf.berkeley.edu/centos-stream" ["centos3"]="http://mirror.centos.org/centos" ["centos4"]="http://mirror.centos.org/altarch" ["centos5"]="http://vault.centos.org" ["fedora0"]="" ["fedora1"]="http://mirrors.rit.edu/fedora/fedora/linux" ["fedora2"]="http://ftp.iij.ad.jp/pub/linux/Fedora/fedora/linux" ["rockylinux0"]="" ["rockylinux1"]="http://download.rockylinux.org/pub/rocky" ["rockylinux2"]="http://mirrors.iu13.net/rocky" ["almalinux0"]="" ["almalinux1"]="http://repo.almalinux.org/almalinux" ["almalinux2"]="http://ftp.iij.ad.jp/pub/linux/almalinux")
 	fi
 	echo "$New" | grep -q '^http://\|^https://\|^ftp://' && MirrorBackup[${Relese}0]="${New%*/}"
-	local mirrorIndex
-	for mirrorIndex in {0..5}; do
-		Current="${MirrorBackup[${Relese}${mirrorIndex}]:-}"
+	for mirror in $(echo "${!MirrorBackup[@]}" | sed 's/\ /\n/g' | sort -n | grep "^$Relese"); do
+		Current="${MirrorBackup[$mirror]}"
 		[ -n "$Current" ] || continue
 		MirrorURL=$(echo "$TEMP" | sed "s#SUB_MIRROR#${Current}#g")
-		wget --spider --tries=1 --timeout=6 -o /dev/null "$MirrorURL" || continue
-        case "$Relese" in
-            debian|ubuntu|kali) KernelURL="${MirrorURL%/*}/linux" ;;
-            alpinelinux) KernelURL="${MirrorURL%/*}/$VmLinuzName" ;;
-            *) KernelURL="${MirrorURL%/*}/vmlinuz" ;;
-        esac
-        wget --spider --tries=1 --timeout=6 -o /dev/null "$KernelURL" || continue
-        if [[ "$Relese" == 'alpinelinux' ]]; then
-            wget --spider --tries=1 --timeout=6 -o /dev/null "${MirrorURL%/*}/$ModLoopName" || continue
-        fi
-        mirrorStatus=1
-        break
+		wget --spider --timeout=3 -o /dev/null "$MirrorURL"
+		[ $? -eq 0 ] && mirrorStatus=1 && break
 	done
 	[ $mirrorStatus -eq 1 ] && echo "$Current" || exit 1
 }
@@ -551,10 +482,7 @@ function getIPv4Address() {
 	allI4Addrs=$(ip -4 addr show | grep -wA 1024 "$interface4" | grep -w "$interface4" | grep -wv "lo\|host" | grep -w "inet" | grep -w "scope global*\|link*" | awk -F " " '{for (i=2;i<=NF;i++)printf("%s ", $i);print ""}' | awk '{print$1}')
 	[[ -z "$allI4Addrs" ]] && allI4Addrs=$(ip -4 addr show | grep -wA 1024 "$interface4" | grep -wv "lo\|host" | grep -w "inet" | grep -w "scope global*\|link*" | awk -F " " '{for (i=2;i<=NF;i++)printf("%s ", $i);print ""}' | awk '{print$1}')
 	iAddr=$(echo "$allI4Addrs" | head -n 1)
-	iAddrNum=$(printf '%s\n' "$allI4Addrs" | awk 'NF {n++} END {print n+0}')
-	if [[ "$Network4Config" == isDHCP && "$iAddrNum" -gt 1 ]]; then
-		iAddrNum=1
-	fi
+	iAddrNum=$(echo "$allI4Addrs" | wc -l)
 	collectAllIpv4Addresses "$iAddrNum"
 	ipAddr=$(echo ${iAddr} | cut -d'/' -f1)
 	ipPrefix=$(echo ${iAddr} | cut -d'/' -f2)
@@ -634,7 +562,6 @@ function transferIPv4AddressFormat() {
 	ipv4SubnetCertificate "$1" "$2"
 	ipPrefix="$tmpIpMask"
 	ipMask=$(netmask "$tmpIpMask")
-	[[ "$tmpDHCP" == dhcp ]] && return 0
 	# Some servers' provided by Hetzner are so confused because the IPv4 configurations of them are static but they are not fitted with standard, here is a sample:
 	#
 	# auto ens3
@@ -755,84 +682,34 @@ function ipv4SubnetCertificate() {
 	# So in summary of the IPv4 sample in above, we should assign subnet mask "128.0.0.1"(prefix "1") for it.
 }
 
-function storageError() {
-	printf '\n[%bError%b] %s\n' "$red" "$plain" "$*" >&2
-	return 1
-}
-
-# Choose from exact kernel whole-disk names. An implicit choice with multiple
-# disks requires / and any separate /boot or /boot/efi to resolve to one disk.
+# Do not infer a target from device order, or turn LVM into implicit all-disk mode.
 function getDisk() {
-	local requested="$1" raid="$2" release="$3"
-	local inventory mounts parents entry disk size systemDisk='' rootSeen=0 ambiguous=0 found
-	local diskRecord='^NAME="([^"]+)" TYPE="([^"]+)" SIZE="([0-9]+)" RO="([01])" FSTYPE="([^"]*)"$'
-	local mountRecord='^NAME="([^"]+)" MOUNTPOINT="(/|/boot|/boot/efi)"$'
-	local parentRecord='^NAME="([^"]+)" TYPE="disk"$'
-	local -a disks=() capacities=()
-	IncDisk='' AllDisks='' disksNum=0 diskCapacity=0 largestDiskCapacity=0
-	inventory=$(LC_ALL=C lsblk -bdnpP -o NAME,TYPE,SIZE,RO,FSTYPE) || {
-		storageError 'Unable to inventory disks with lsblk.'; return 1;
-	}
-	while IFS= read -r entry; do
-		[[ -z "$entry" ]] && continue
-		[[ "$entry" =~ $diskRecord ]] || { storageError 'Unexpected lsblk disk inventory.'; return 1; }
-		disk=${BASH_REMATCH[1]} size=${BASH_REMATCH[3]}
-		[[ ${BASH_REMATCH[2]} == disk && ${BASH_REMATCH[4]} == 0 && $size != 0 ]] || continue
-		case ${BASH_REMATCH[5]} in iso9660|udf) continue ;; esac
-		[[ "$disk" =~ ^/dev/[a-zA-Z0-9_-]+$ && ! "$disk" =~ ^/dev/(fd|sr|ram|loop)[0-9]+$ ]] || continue
-		disks+=("$disk") capacities+=("$size")
-		if ((size > largestDiskCapacity)); then largestDiskCapacity=$size; fi
-	done <<< "$inventory"
-
-	disksNum=${#disks[@]}
-	AllDisks="${disks[*]}"
-	if ((disksNum == 0)); then
-		storageError 'No writable whole disks found.'; return 1
+	local requested=${1#/dev/} disk kind ro bytes fs
+	local -a candidates=()
+	while read -r disk kind ro bytes fs; do
+		[[ $kind == disk && $ro == 0 && $bytes =~ ^[1-9][0-9]*$ ]] || continue
+		[[ $disk =~ ^/dev/[a-zA-Z0-9._-]+$ && $fs != iso9660 && $fs != udf ]] || continue
+		candidates+=("$disk")
+	done < <(lsblk -bdnrpo NAME,TYPE,RO,SIZE,FSTYPE)
+	disksNum=${#candidates[@]}
+	AllDisks="${candidates[*]}"
+	((disksNum)) || die 'No writable disk found.'
+	if [[ $ddMode == 1 || $2 == alpinelinux ]]; then
+		[[ $requested != all && -z $setRaid ]] || die 'This mode requires a single target disk.'
 	fi
-	if [[ -n "$requested" && "$requested" != all ]]; then
-		IncDisk="/dev/${requested#/dev/}"
-	elif ((disksNum == 1)); then
-		IncDisk=${disks[0]}
+	if [[ -n $setRaid && -n $requested && $requested != all ]]; then
+		die 'A single disk cannot be combined with RAID.'
+	fi
+	if [[ -n $requested && $requested != all ]]; then
+		IncDisk=/dev/$requested
+		[[ $requested != */* && $requested != *[[:space:]]* && " $AllDisks " == *" $IncDisk "* ]] || die "Invalid disk; available: $AllDisks"
+	elif ((disksNum == 1)) || [[ $requested == all || -n $setRaid ]]; then
+		IncDisk=${candidates[0]}
 	else
-		mounts=$(LC_ALL=C lsblk -lnpP -o NAME,MOUNTPOINT) || {
-			storageError 'Unable to read mounted disk topology with lsblk.'; return 1;
-		}
-		while IFS= read -r entry; do
-			[[ "$entry" =~ $mountRecord ]] || continue
-			disk=${BASH_REMATCH[1]}
-			if [[ ${BASH_REMATCH[2]} == / ]]; then rootSeen=1; fi
-			parents=$(LC_ALL=C lsblk -snpP -o NAME,TYPE -- "$disk") || { ambiguous=1; continue; }
-			found=0
-			while IFS= read -r entry; do
-				[[ "$entry" =~ $parentRecord ]] || continue
-				found=1
-				disk=${BASH_REMATCH[1]}
-				if [[ " $AllDisks " != *" $disk "* || ( -n "$systemDisk" && "$disk" != "$systemDisk" ) ]]; then
-					ambiguous=1
-				else
-					systemDisk=$disk
-				fi
-			done <<< "$parents"
-			if ((found == 0)); then ambiguous=1; fi
-		done <<< "$mounts"
-		if ((rootSeen && ! ambiguous)) && [[ -n "$systemDisk" ]]; then
-			IncDisk=$systemDisk
-		elif [[ -n "$raid" || ( "$requested" == all && "$release" != debian && "$release" != kali ) ]]; then
-			# All disks are already in scope. Pick the first only as the boot disk.
-			IncDisk=${disks[0]}
-		else
-			storageError "Cannot identify a unique system disk ($AllDisks). Use -setdisk <whole-disk-name>."; return 1
-		fi
+		die "Multiple disks: $AllDisks. Specify the intended disk with -setdisk /dev/NAME."
 	fi
-
-	local i
-	for i in "${!disks[@]}"; do
-		if [[ "${disks[i]}" == "$IncDisk" ]]; then
-			diskCapacity=${capacities[i]}
-			return 0
-		fi
-	done
-	storageError "Invalid -setdisk '$requested': choose a writable whole disk ($AllDisks)."
+	diskCapacity=$(lsblk -bdnro SIZE "$IncDisk")
+	[[ $diskCapacity =~ ^[1-9][0-9]*$ ]] || die 'Cannot read disk capacity.'
 }
 
 # Check if there are several cloud init configs in CD drive.
@@ -856,191 +733,251 @@ function diskType() {
 	echo $(udevadm info --query all "$1" 2>/dev/null | grep 'ID_PART_TABLE_TYPE' | cut -d'=' -f2)
 }
 
-# Validate intent once before host setup and again after automatic DD fallback.
-function validateStorageIntent() {
-	local release=${1:-$linux_relese}
-	release=${release,,}
-	if [[ -n "$setRaid" ]]; then
-		case "$setRaid" in
-			0|1|5|6|10) ;;
-			*) storageError "Unsupported -raid '$setRaid'. Use 0, 1, 5, 6 or 10."; return 1 ;;
-		esac
-		if [[ -n "$setDisk" && "$setDisk" != all ]]; then
-			storageError '-raid selects all eligible disks. A single -setdisk conflicts with RAID.'; return 1
-		fi
-		if [[ "$ddMode" == 1 || "$useCloudImage" == 1 || "$setNetbootXyz" == 1 || "$setAutoConfig" != 1 ]]; then
-			storageError '-raid requires an automatic native Debian, Kali or Red Hat family installation.'; return 1
-		fi
-		case "$release" in
-			debian|kali|centos|rockylinux|almalinux|fedora) ;;
-			*) storageError "-raid is unsupported for $release."; return 1 ;;
-		esac
-	elif [[ "$setDisk" == all ]]; then
-		if [[ "$ddMode" == 1 || "$useCloudImage" == 1 || "$setNetbootXyz" == 1 || "$setAutoConfig" != 1 ]]; then
-			storageError '-setdisk all requires an automatic native installer.'; return 1
-		fi
-		case "$release" in
-			debian|kali|centos|rockylinux|almalinux|fedora) ;;
-			*) storageError "-setdisk all is unsupported for $release."; return 1 ;;
-		esac
-	elif [[ -n "$setDisk" && "$setNetbootXyz" == 1 ]]; then
-		storageError '-setdisk is unsupported with netboot.xyz.'; return 1
-	fi
-	return 0
-}
-
-function setKickstartDisks() {
-	local selected=${1//\/dev\//}
-	selected=${selected// /,}
-	ksIncDisk=${IncDisk#/dev/}
-	ignoreDisk="ignoredisk --only-use=$selected"
-	clearPart="clearpart --drives=$selected --all --initlabel --disklabel=$diskLabel"
-}
-
+# Default to make a GPT partition to support 3TB hard drive or larger.
+# To remove LVM VGM PVM force automatically:
+# https://serverfault.com/questions/571363/unable-to-automatically-remove-lvm-data
+# To part all disks for preseed:
+# https://unix.stackexchange.com/questions/341253/using-d-i-partman-recipe-strings
+#
+# Recipes for parting disk in BIOS or UEFI manually for kickstart.
+# https://access.redhat.com/documentation/en-us/red_hat_enterprise_linux/7/html/installation_guide/sect-kickstart-syntax
+# https://blog.adachin.me/archives/3621
+# https://www.cnblogs.com/hukey/p/14919346.html
+#
+# $1 is "$linux_relese", $2 is "$disksNum", $3 is "$setSwap", $4 is "$setDisk", $5 is "$partitionTable", $6 is "$setFileSystem", $7 is "$EfiSupport", $8 is "$diskCapacity", $9 is "$IncDisk", ${10} is "$AllDisks".
 function setNormalRecipe() {
-	local swapRecipe='' bootRecipe='' fileSystem=ext4
-	swapSpace=${setSwap:-0}
-	if [[ ! "$swapSpace" =~ ^[0-9]+$ ]]; then swapSpace=0; fi
-	case "$linux_relese" in
-	debian|kali|ubuntu)
-		# partman-auto 'regular' partitions only its first resolved disk.
-		if [[ "$setDisk" == all && "$disksNum" -gt 1 ]]; then
-			printf 'Debian/Kali regular -setdisk all installs only to %s. Other disks are left alone.\n' "$IncDisk" >&2
+	[[ -n "$3" && $(echo "$3" | grep -o '[0-9]') ]] && swapSpace="$setSwap" || swapSpace='0'
+	if [[ "$1" == 'debian' ]] || [[ "$1" == 'kali' ]]; then
+		[[ "$lowMemMode" == "1" ]] && {
+			[[ -z "$swapSpace" || "$swapSpace" -lt "512" ]] && swapSpace="512"
+		}
+		if [[ -n "$swapSpace" && "$swapSpace" -gt "0" ]]; then
+			swapSpace=$(awk 'BEGIN{print '${swapSpace}'*1.05078125 }' | cut -d '.' -f '1')
+			swapRecipe=''${swapSpace}' 200 '${swapSpace}' linux-swap method{ swap } format{ } .'
+		else
+			swapRecipe=""
 		fi
-		if [[ "$lowMemMode" == 1 && "$swapSpace" -lt 512 ]]; then swapSpace=512; fi
-		if [[ "$swapSpace" -gt 0 ]]; then
-			swapSpace=$(awk -v size="$swapSpace" 'BEGIN { printf "%d", size * 1.05078125 }')
-			swapRecipe="$swapSpace 200 $swapSpace linux-swap method{ swap } format{ } ."
+		if [[ "$6" == "xfs" ]]; then
+			fileSystem="xfs"
+		else
+			fileSystem="ext4"
 		fi
-		if [[ "$setFileSystem" == xfs ]]; then fileSystem=xfs; fi
-		defaultFileSystem="d-i partman/default_filesystem string $fileSystem"
-		if [[ "$EfiSupport" == enabled ]]; then
-			bootRecipe='538 538 1076 free $iflabel{ gpt } $reusemethod{ } method{ efi } format{ } .'
-		elif [[ "$diskLabel" == gpt ]]; then
-			bootRecipe='1 1 1 free $iflabel{ gpt } method{ biosgrub } .'
+		defaultFileSystem='d-i partman/default_filesystem string '${fileSystem}''
+		mainRecipe='1076 150 -1 '${fileSystem}' method{ format } format{ } use_filesystem{ } filesystem{ '${fileSystem}' } mountpoint{ / } .'
+		if [[ "$2" -gt "1" && "$4" == "all" ]]; then
+			PartmanEarlyCommand='debconf-set partman-auto/disk '${10}';'
+			selectDisks='d-i partman-auto/disk string '${10}''
+		else
+			PartmanEarlyCommand='debconf-set partman-auto/disk "$(list-devices disk | grep -Fx '${9}')";'
+			selectDisks='d-i partman-auto/disk string '${9}''
 		fi
-		FormatDisk="d-i partman-auto/disk string $IncDisk
+		if [[ "$5" == "gpt" || "$7" == "enabled" || "$8" -ge "2199023255552" ]]; then
+			gptPartitionPreseed=$(echo -e "d-i partman-basicfilesystems/choose_label string gpt
+d-i partman-basicfilesystems/default_label string gpt
+d-i partman-partitioning/choose_label string gpt
+d-i partman-partitioning/default_label string gpt
+d-i partman/choose_label string gpt
+d-i partman/default_label string gpt")
+			gptForBios='1 100 1 free $iflabel{ gpt } $reusemethod{ } method{ biosgrub } .'
+		else
+			gptPartitionPreseed=""
+			gptForBios=""
+		fi
+		if [[ "$7" == "enabled" ]]; then
+			normalRecipes=$(echo -e "d-i partman-auto/choose_recipe select normal
+d-i partman-auto/expert_recipe string normal ::                                   \
+    538 100 1076 free \$iflabel{ gpt } \$reusemethod{ } method{ efi } format{ } . \
+    $swapRecipe                                                                   \
+    $mainRecipe
+d-i partman-efi/non_efi_system boolean true")
+		else
+			normalRecipes=$(echo -e "d-i partman-auto/choose_recipe select normal
+d-i partman-auto/expert_recipe string normal :: \
+    $gptForBios                                 \
+    $swapRecipe                                 \
+    $mainRecipe
+")
+		fi
+		FormatDisk=$(echo -e "$selectDisks
 d-i partman-auto/method string regular
 d-i partman-basicfilesystems/no_swap boolean false
-d-i partman-auto/choose_recipe select normal
-d-i partman-auto/expert_recipe string normal :: $bootRecipe $swapRecipe 1076 150 -1 $fileSystem method{ format } format{ } use_filesystem{ } filesystem{ $fileSystem } mountpoint{ / } ."
-		;;
-	centos|rockylinux|almalinux|fedora)
-		if [[ "$setDisk" == all ]]; then
-			setKickstartDisks "$AllDisks"
-			FormatDisk='autopart'
-		else
-			setKickstartDisks "$IncDisk"
-			if [[ "$swapSpace" -lt 512 ]]; then swapSpace=512; fi
-			FormatDisk="part / --fstype=xfs --ondisk=$ksIncDisk --grow --size=1024
-part swap --ondisk=$ksIncDisk --size=$swapSpace
-part /boot --fstype=xfs --ondisk=$ksIncDisk --size=1024"
-			if [[ "$EfiSupport" == enabled ]]; then
-				FormatDisk+=$'\n'"part /boot/efi --fstype=efi --ondisk=$ksIncDisk --size=512"
-			elif [[ "$diskLabel" == gpt ]]; then
-				FormatDisk+=$'\n'"part biosboot --fstype=biosboot --ondisk=$ksIncDisk --size=1"
+$normalRecipes
+$gptPartitionPreseed
+")
+	elif [[ "$1" == 'centos' ]] || [[ "$1" == 'rockylinux' ]] || [[ "$1" == 'almalinux' ]] || [[ "$1" == 'fedora' ]]; then
+		ksIncDisk=$(echo $9 | cut -d'/' -f 3)
+		ksAllDisks=$(echo ${10} | sed 's/\/dev\///g' | sed 's/ /,/g')
+		if [[ -n "$swapSpace" && "$swapSpace" -gt "512" ]]; then
+			swapRecipe='part swap --ondisk='${ksIncDisk}' --size='${swapSpace}'\n'
+		elif [[ -z "$swapSpace" || "$swapSpace" -le "512" ]]; then
+			# Not distributing any capacity of swap will cause installing of Kickstart collapse.
+			swapRecipe='part swap --ondisk='${ksIncDisk}' --size=512\n'
+		fi
+		[[ "$2" -le "1" || "$4" != "all" ]] && {
+			clearPart="clearpart --drives=${ksIncDisk} --all --initlabel"
+			if [[ "$7" == "enabled" ]]; then
+				FormatDisk=$(echo -e "part / --fstype="xfs" --ondisk="$ksIncDisk" --grow --size="0"\n${swapRecipe}part /boot --fstype="xfs" --ondisk="$ksIncDisk" --size="1024"\npart /boot/efi --fstype="efi" --ondisk="$ksIncDisk" --size="512"")
+			else
+				FormatDisk=$(echo -e "part / --fstype="xfs" --ondisk="$ksIncDisk" --grow --size="0"\n${swapRecipe}part /boot --fstype="xfs" --ondisk="$ksIncDisk" --size="1024"\npart biosboot --fstype=biosboot --ondisk="$ksIncDisk" --size=1")
 			fi
-		fi
-		;;
-	esac
-	return 0
+		}
+		[[ "$4" == "all" || -n "$setRaid" ]] && {
+			clearPart="clearpart --all --initlabel"
+			FormatDisk="autopart"
+		}
+	fi
 }
 
-# RAID opts in to all eligible disks. /boot is RAID1, / uses the requested
-# level, and RAID has no swap. A plain ESP is used for UEFI boot. Multiple
-# ESPs (partman) do not imply replication or automatic disk-failure failover.
+# $1 is "$setRaid", $2 is "$disksNum", $3 is "$AllDisks", $4 is "$linux_relese".
 function setRaidRecipe() {
-	local level=$1 minimum disk base bootIndex=1 rootIndex=2 bootParts='' rootParts='' firmwarePart=''
-	local index=0 bootMembers='' rootMembers=''
-	local -a selectedDisks
-	case "$level" in
-		0|1) minimum=2 ;;
-		5) minimum=3 ;;
-		6|10) minimum=4 ;;
-		*) storageError "Unsupported RAID level '$level'."; return 1 ;;
-	esac
-	if ((disksNum < minimum)); then
-		storageError "RAID $level needs at least $minimum writable whole disks. Found $disksNum."; return 1
-	fi
-	read -r -a selectedDisks <<< "$AllDisks"
-	case "$linux_relese" in
-	debian|kali)
-		# partman applies the same expert recipe to every listed disk. Keep
-		# member numbers in sync with the firmware partition at the front.
-		if [[ "$EfiSupport" == enabled ]]; then
-			firmwarePart='538 538 538 free $primary{ } $iflabel{ gpt } $reusemethod{ } method{ efi } format{ } .'
-		elif [[ "$diskLabel" == gpt ]]; then
-			firmwarePart='1 1 1 free $primary{ } $iflabel{ gpt } method{ biosgrub } .'
+	[[ -n "$1" ]] && {
+		# Soft Raid 0, 1, 5, 6 and 10 methods are supported by Debian, only one disk can't be as a component for any Raid method.
+		# Raid 0 needs at least two disks, all space of the disks will be exploited, and it's the most dangerous for the safety of the data.
+		# Raid 1 needs at least two disks, the space can be exploited is always equal one disk, it's safest for the date but a bit wasteful.
+		# Raid 5 needs at least three disks, it storages data on two disks and storages parity checking data on one disk, it's not save on any single disk over 4TB.
+		# Raid 6 needs at least four disks, it's an enhanced version of Raid 5, it uses two parity stripes by practicing of dividing data across the set of drives,
+		# it allows for two disk failures within the RAID set before any data is lost.
+		# Raid 10 needs at least four disks, it's a combination of Raid 0 and Raid 1, the disk 0 and disk 1 as a set of Raid 0, the same as disk 2 and disk 3,
+		# and then the sets of disk 0,1 and disk 2,3 are composed as one Raid 1.
+		# These Raid recipes are also applicable to Kali, fuck Canonical again! you deperated the compatibility of "preseed.cfg" installation procession from Ubuntu 22.04 and later.
+		if [[ "$1" == "0" || "$1" == "1" || "$1" == "5" || "$1" == "6" || "$1" == "10" ]]; then
+			[[ "$1" == "0" || "$1" == "1" ]] && [[ "$2" -lt "2" ]] && {
+				echo -ne "\n[${red}Error${plain}] There are $2 drives on your machine, Raid $1 partition recipe only supports a basic set of dual drive or more!\n"
+				exit 1
+			}
+			[[ "$1" == "5" ]] && [[ "$2" -lt "3" ]] && {
+				echo -ne "\n[${red}Error${plain}] There are $2 drives on your machine, Raid $1 partition recipe only supports a basic set of triple drive or more!\n"
+				exit 1
+			}
+			[[ "$1" == "6" || "$1" == "10" ]] && [[ "$2" -lt "4" ]] && {
+				echo -ne "\n[${red}Error${plain}] There are $2 drives on your machine, Raid $1 partition recipe only supports a basic set of quad drive or more!\n"
+				exit 1
+			}
+		else
+			echo -ne "\n[${red}Error${plain}] Raid $1 partition recipe is not suitable, only Raid 0, 1, 5, 6 or 10 is supported!\n"
+			exit 1
 		fi
-		if [[ -n "$firmwarePart" ]]; then bootIndex=2; rootIndex=3; fi
-		for disk in "${selectedDisks[@]}"; do
-			base=$disk
-			if [[ "$base" == *[0-9] ]]; then base+=p; fi
-			bootParts+=${bootParts:+#}$base$bootIndex
-			rootParts+=${rootParts:+#}$base$rootIndex
-		done
-		defaultFileSystem='d-i partman/default_filesystem string ext4'
-		FormatDisk="d-i partman-auto/disk string $AllDisks
-d-i partman-auto/method string raid
-d-i partman-auto/choose_recipe select multiraid
-d-i partman-auto/expert_recipe string multiraid :: $firmwarePart 1076 1076 1076 raid \$primary{ } method{ raid } . 1076 10000 -1 raid \$primary{ } method{ raid } .
-d-i partman-auto-raid/recipe string 1 $disksNum 0 ext4 /boot $bootParts . $level $disksNum 0 ext4 / $rootParts .
-d-i partman-md/confirm boolean true
+		if [[ "$4" == 'debian' ]] || [[ "$4" == 'kali' ]]; then
+			defaultFileSystem='d-i partman/default_filesystem string ext4'
+			for ((r = 1; r <= "$2"; r++)); do
+				tmpAllDisksPart=$(echo "$3" | cut -d ' ' -f"$r")
+				# Some NVME controller hard drives like "/dev/nvme0n1" etc are end of a number in there names must add "p" with partition numbers for "d-i partman-auto-raid/recipe string",
+				# SCSI controller or Virtual controller drives like "/dev/sda" or "/dev/vda" are not effected by this situation.
+				# Drives and their partitions must be connected with "#" like "/dev/nvme0n1p2#/dev/nvme0n2p2".
+				echo "${tmpAllDisksPart: -1}" | [[ -n "$(sed -n '/^[0-9][0-9]*$/p')" ]] && tmpAllDisksPart="$tmpAllDisksPart""p" || tmpAllDisksPart="$tmpAllDisksPart"
+				AllDisksPart1+="$tmpAllDisksPart""1#"
+				AllDisksPart2+="$tmpAllDisksPart""2#"
+				AllDisksPart3+="$tmpAllDisksPart""3#"
+			done
+			AllDisksPart1=$(echo "$AllDisksPart1" | sed 's/.$//')
+			AllDisksPart2=$(echo "$AllDisksPart2" | sed 's/.$//')
+			AllDisksPart3=$(echo "$AllDisksPart3" | sed 's/.$//')
+			# Remove existed raid md devices without confirming; select raid recipe and all disks; don't assign swap; when one device on raid 1 is offline, the system still can be booted.
+			# Reference: https://wiki.ubuntu.com/BootDegradedRaid
+			RaidRecipes=$(echo -e "d-i partman-md/confirm boolean true
 d-i partman-md/confirm_nooverwrite boolean true
-d-i partman-basicfilesystems/no_swap boolean false"
-		if [[ "$EfiSupport" != enabled ]]; then StorageBootDisks=$AllDisks; fi
-		;;
-	centos|rockylinux|almalinux|fedora)
-		setKickstartDisks "$AllDisks"
-		FormatDisk=''
-		if [[ "$EfiSupport" == enabled ]]; then
-			FormatDisk="part /boot/efi --fstype=efi --ondisk=$ksIncDisk --size=512"$'\n'
-		elif [[ "$diskLabel" == gpt ]]; then
-			FormatDisk="part biosboot --fstype=biosboot --ondisk=$ksIncDisk --size=1"$'\n'
+d-i partman-md/confirm_nochanges boolean false
+d-i partman-basicfilesystems/no_swap boolean false
+d-i partman-auto/method string raid
+d-i partman-auto/disk string $3
+d-i mdadm/boot_degraded boolean true")
+			# In environment of UEFI firmware motherboard computers, it's not suggested to creat any Raid recipe for "/boot/efi" partition,
+			# in any virtual machine which created by VMware Workstation Pro, version up to the current 17.0.2(2023/6), host OS is Windows 10 Enterprise x64,
+			# we must assign an additional Raid 1 recipe for "/boot" partition to prevent the case of following to happen：
+			# otherwise except of the first reboot of the Debian 12 installed soon, the next time hard reboot the system, it will failed into "GNU GRUB version 2.0x"
+			# and we must type "exit" to fallback to "Boot Manager", select and enter the default opinion of "Boot normally" and then find that Debian can be booted by grub.
+			# This is a particularly fatal for those servers which has no permission to access VNC in website back-end management and impossible to manipulate UEFI boot manager to boot the system normally.
+			if [[ "$EfiSupport" == "enabled" ]]; then
+				FormatDisk=$(echo -e "$RaidRecipes
+d-i partman-auto-raid/recipe string     \
+    1  $2 0 ext4 /boot $AllDisksPart2 . \
+    $1 $2 0 ext4 /     $AllDisksPart3 .
+d-i partman-auto/expert_recipe string multiraid ::                                                            \
+    538  100 1076 free \$bootable{ } \$primary{ } method{ efi } \$iflabel{ gpt } \$reusemethod{ } format{ } . \
+    1076 150 2152 raid               \$primary{ } method{ raid } .                                            \
+    100  200 -1   raid               \$primary{ } method{ raid } .
+d-i partman-efi/non_efi_system boolean true
+d-i partman-partitioning/choose_label select gpt
+d-i partman-partitioning/default_label string gpt")
+			else
+				# GPT table partition should not be included in BIOS Raid recipes so that it will cause Debian installer "Unable to install GRUB in /dev/sda" by installing grub.
+				FormatDisk=$(echo -e "$RaidRecipes
+d-i partman-auto-raid/recipe string     \
+    1  $2 0 ext4 /boot $AllDisksPart1 . \
+    $1 $2 0 ext4 /     $AllDisksPart2 .
+d-i partman-auto/expert_recipe string multiraid ::                 \
+    1076 100 2152 raid \$bootable{ } \$primary{ } method{ raid } . \
+    100  200 -1   raid               \$primary{ } method{ raid } .
+")
+			fi
+			# Reference: https://github.com/airium/Linux-Reinstall/blob/master/install-raid0.sh
+			#            https://www.debian.org/releases/bookworm/example-preseed.txt
+			#            https://www.cnblogs.com/zhangshan-log/articles/14542166.html
+			#            https://gist.github.com/jnerius/6573343
+			#            https://gist.github.com/bearice/331a954d86d890d9dbeacdd7de3aabe8
+			#            https://lala.im/7911.html
+			#            https://github.com/office-itou/Linux/blob/master/installer/source/preseed_debian.cfg
+			#            https://qiita.com/YasuhiroABE/items/ff233459035d8187263d
+		elif [[ "$4" == 'centos' ]] || [[ "$4" == 'rockylinux' ]] || [[ "$4" == 'almalinux' ]] || [[ "$4" == 'fedora' ]]; then
+			tmpKsAllDisks=$(echo "$3" | sed 's/\/dev\///g')
+			ksRaidVolumes=()
+			ksRaidConfigs=""
+			ksRaidRecipes=""
+			if [[ "$EfiSupport" == "enabled" ]]; then
+				for ((partitionIndex = 0; partitionIndex <= "2"; partitionIndex++)); do
+					disksIndex="1"
+					for currentDisk in $tmpKsAllDisks; do
+						tmpKsRaidVolumes="raid."$partitionIndex""$disksIndex""
+						if [[ "$partitionIndex" == "0" ]]; then
+							tmpKsRaidConfigs="part "$tmpKsRaidVolumes" --size="1024" --ondisk="$currentDisk""
+						elif [[ "$partitionIndex" == "1" ]]; then
+							tmpKsRaidConfigs="part "$tmpKsRaidVolumes" --size="512" --ondisk="$currentDisk""
+						elif [[ "$partitionIndex" == "2" ]]; then
+							tmpKsRaidConfigs="part "$tmpKsRaidVolumes" --size="0" --grow --ondisk="$currentDisk""
+						fi
+						disksIndex=$(expr "$disksIndex" + 1)
+						ksRaidVolumes[$partitionIndex]+=""$tmpKsRaidVolumes" "
+						ksRaidConfigs+=""$tmpKsRaidConfigs"\n"
+					done
+				done
+				ksRaidConfigs=$(echo -e "$ksRaidConfigs")
+				ksRaidRecipes=$(echo -e "raid /boot --fstype="xfs" --device="boot" --level="1" ${ksRaidVolumes[0]}
+raid /boot/efi --fstype="efi" --device="boot-efi" --level="1" ${ksRaidVolumes[1]}
+raid / --fstype="xfs" --device="root" --level="$1" ${ksRaidVolumes[2]}
+")
+			else
+				for ((partitionIndex = 0; partitionIndex <= "2"; partitionIndex++)); do
+					disksIndex="1"
+					for currentDisk in $tmpKsAllDisks; do
+						tmpKsRaidVolumes="raid."$partitionIndex""$disksIndex""
+						if [[ "$partitionIndex" == "0" ]]; then
+							tmpKsRaidConfigs="part biosboot --fstype="biosboot" --size="1" --ondisk="$currentDisk""
+						elif [[ "$partitionIndex" == "1" ]]; then
+							tmpKsRaidConfigs="part "$tmpKsRaidVolumes" --size="1024" --ondisk="$currentDisk""
+						elif [[ "$partitionIndex" == "2" ]]; then
+							tmpKsRaidConfigs="part "$tmpKsRaidVolumes" --size="0" --grow --ondisk="$currentDisk""
+						fi
+						disksIndex=$(expr "$disksIndex" + 1)
+						ksRaidVolumes[$partitionIndex]+=""$tmpKsRaidVolumes" "
+						ksRaidConfigs+=""$tmpKsRaidConfigs"\n"
+					done
+				done
+				ksRaidConfigs=$(echo -e "$ksRaidConfigs")
+				ksRaidRecipes=$(echo -e "raid /boot --fstype="xfs" --device="boot" --level="1" ${ksRaidVolumes[1]}
+raid / --fstype="xfs" --device="root" --level="$1" ${ksRaidVolumes[2]}
+")
+			fi
+			FormatDisk="${ksRaidConfigs}
+${ksRaidRecipes}"
+			# Reference: <Example 27.4. Using the raid Kickstart command>. https://access.redhat.com/documentation/en-us/red_hat_enterprise_linux/7/html/installation_guide/sect-kickstart-syntax
+			#            https://access.redhat.com/documentation/en-us/red_hat_enterprise_linux/7/html/installation_guide/sect-kickstart-examples
+			#            https://gist.github.com/micmoyles/587131aa19089e5c18916949c26b65e7
+			#            <4.3.3.1. ソフトウェアRAID1でのシステムパーティションの作成>. https://dl.acronis.com/u/software-defined/html/AcronisCyberInfrastructure_3_5_installation_guide_ja-JP/installing-using-pxe/creating-kickstart-file.html#kickstart-file-example
+		else
+			echo -ne "\n[${red}Warning${plain}] Raid $1 recipe is not supported by target system!\n"
+			exit 1
 		fi
-		for disk in "${selectedDisks[@]}"; do
-			index=$((index + 1))
-			FormatDisk+="part raid.1$index --ondisk=${disk#/dev/} --size=1024"$'\n'
-			FormatDisk+="part raid.2$index --ondisk=${disk#/dev/} --size=1024 --grow"$'\n'
-			bootMembers+=" raid.1$index"
-			rootMembers+=" raid.2$index"
-		done
-		FormatDisk+="raid /boot --fstype=xfs --device=boot --level=1$bootMembers
-raid / --fstype=xfs --device=root --level=$level$rootMembers"
-		;;
-	*) storageError "-raid is unsupported for $linux_relese."; return 1 ;;
-	esac
-	return 0
-}
-
-function prepareStorage() {
-	local selected capacity
-	validateStorageIntent || return 1
-	if [[ "$setNetbootXyz" == 1 ]]; then return 0; fi
-	getDisk "$setDisk" "$setRaid" "$linux_relese" || return 1
-	selected=$IncDisk capacity=$diskCapacity diskLabel=msdos
-	StorageBootDisks=$IncDisk
-	if [[ -n "$setRaid" || ( "$setDisk" == all && "$linux_relese" != debian && "$linux_relese" != kali ) ]]; then
-		selected=$AllDisks capacity=$largestDiskCapacity
-	fi
-	if [[ "$EfiSupport" == enabled || "$partitionTable" == gpt || "$capacity" -ge 2199023255552 ]]; then diskLabel=gpt; fi
-	if [[ -n "$setRaid" ]]; then
-		setRaidRecipe "$setRaid" || return 1
-	else
-		setNormalRecipe || return 1
-	fi
-	case "$linux_relese" in
-	debian|kali|ubuntu)
-		# Keep the same exact path list in the early check and preseed.
-		PartmanEarlyCommand='available=$(list-devices disk) || exit 1; for disk in '"$selected"'; do printf "%s\n" "$available" | grep -F -x -q "$disk" || { echo "Selected disk unavailable: $disk" >&2; exit 1; }; done;'
-		FormatDisk+=$'\n'"d-i partman-partitioning/choose_label select $diskLabel
-d-i partman-partitioning/default_label string $diskLabel"
-		if [[ "$EfiSupport" == enabled ]]; then
-			FormatDisk+=$'\n''d-i partman-efi/non_efi_system boolean true'
-		fi
-		;;
-	esac
-	return 0
+	}
 }
 
 # $1 is timezone checkfile direction, $2 $3 $4 $5 and $6/$7/$8 are different IP geography location data providers to avoid if any of them has a downtime.
@@ -1093,311 +1030,112 @@ function getUserTimeZone() {
 }
 
 function checkEfi() {
-	# The kernel exposes this directory on UEFI boots even without efivarfs.
-	EfiSupport="disabled"
-	if [[ -d "$1" ]]; then
+	EfiStatus=$(efibootmgr l)
+	EfiVars=""
+	for Count in "$1" "$2" "$3" "$4"; do
+		EfiVars=$(ls -Sa $Count | wc -l)
+		[[ "$EfiVars" -ge "1" ]] && break
+	done
+	if [[ "$EfiStatus" == "" ]] || [[ "$EfiVars" == "0" ]]; then
+		EfiSupport="disabled"
+	elif [[ -n $(echo "$EfiStatus" | grep -i "bootcurrent" | awk '{print $2}' | sed -n '/^[[:xdigit:]]*$/p' | head -n 1) || -n $(echo "$EfiStatus" | grep -i "bootorder" | awk '{print $2}' | awk -F ',' '{print $NF}' | sed -n '/^[[:xdigit:]]*$/p' | head -n 1) ]] && [[ "$EfiVars" != "0" ]]; then
 		EfiSupport="enabled"
+	else
+		echo -ne "\n[${red}Error${plain}] UEFI boot firmware of your system could not be confirmed!\n"
+		exit 1
 	fi
 }
 
-function installnetFullGrubConfig() {
-	[[ -f "$1" && -s "$1" ]] || return 1
-	# Modern RHEL's EFI file only forwards to the central GRUB configuration.
-	grep -Eq '^[[:space:]]*(menuentry|blscfg)([[:space:]]|$)' "$1" && return 0
-	grep -Eq '^[[:space:]]*configfile[[:space:]]' "$1" && return 1
-	grep -Eq '^[[:space:]]*insmod[[:space:]]' "$1"
-}
-
-# Prefer the distribution's EFI symlink or a full RHEL 7/8 vendor config.
+# $1 is "/boot/grub/", $2 is "/boot/grub2/", $3 is "/etc/", $4 is "grub.cfg", $5 is "grub.conf", $6 is "/boot/efi/EFI/"
+# In some templates of Redhat series 7-8, UEFI firmware from Hetzner and etc. , there are two directions of grub configure files like:
+#
+# /boot/efi/EFI/rocky/grub.cfg
+# /boot/grub2/grub.cfg
+#
+# The contents of the above two files are almost equal, but the new boot menuentry which we need to write in file "/etc/grub.d/40_custom"
+# can only valid after reboot by using "grub2-mkconfig -o /boot/efi/EFI/rocky/grub.cfg", "grub2-mkconfig -o /boot/grub2/grub.cfg" doesn't cause any effect,
+# So in this situation, to find out the valid grub config file like "/boot/efi/EFI/rocky/grub.cfg" at first is necessary.
+# For Redhat series 9 and later, including Fedora 36+, the valid direction of grub config files are unified back to "/boot/grub2/grub.cfg" now,
+# so we won't have to consider the troubles which were caused by Redhat 7-8 series's abnormal settings.
 function checkGrub() {
-	local candidate config="" dir prefix link
-	local -a vendorConfigs=()
-	GRUBDIR="" GRUBFILE="" GRUBTYPE=""
-	if [[ "$EfiSupport" == "enabled" ]]; then
-		link="${3%/}/grub2-efi.cfg"
-		if [[ -L "$link" ]] && installnetFullGrubConfig "$link"; then
-			config="$link"
-		else
-			for candidate in "${6%/}"/*/"$4" "${6%/}"/*/"$5"; do
-				installnetFullGrubConfig "$candidate" && vendorConfigs+=("$candidate")
-			done
-			if (( ${#vendorConfigs[@]} > 1 )); then
-				printf '%s\n' 'Multiple full EFI GRUB configurations found. Verify the active configuration or use --loader.' >&2
-				return 1
-			fi
-			config="${vendorConfigs[0]}"
-		fi
-	fi
-	if [[ -z "$config" ]]; then
-		for dir in "$1" "$2" "$3"; do
-			for candidate in "${dir%/}/$4" "${dir%/}/$5"; do
-				if installnetFullGrubConfig "$candidate"; then
-					config="$candidate"
-					break 2
-				fi
-			done
-		done
-	fi
-	[[ -n "$config" ]] || return 1
-	config=$(readlink -f -- "$config") && [[ -f "$config" ]] || return 1
-	for prefix in grub2 grub; do
-		if command -v "$prefix-script-check" >/dev/null && command -v "$prefix-probe" >/dev/null && command -v "$prefix-mkrelpath" >/dev/null; then
-			GRUBDIR="${config%/*}" GRUBFILE="${config##*/}" GrubCommandPrefix="$prefix"
-			[[ "$prefix" == grub2 ]] && GRUBTYPE="isGrub2" || GRUBTYPE="isGrub1"
-			return 0
-		fi
-	done
-	printf '%s\n' 'GRUB syntax checker, probe or path resolver is missing. Install the matching GRUB utilities or use --loader.' >&2
-	return 1
-}
-
-function installnetCopyBootPayload() {
-	local kind="$1" dest="$2" source="$3" ramdisk="${4:-}" signature
-	[[ -f "$source" && ! -L "$source" && -s "$source" ]] || return 1
-	if [[ "$kind" == iso ]]; then
-		cp -- "$source" "$dest/netboot.xyz.iso" || return 1
-		signature=$(od -An -tx1 -j 32769 -N 5 "$dest/netboot.xyz.iso") || return 1
-		[[ "$signature" == ' 43 44 30 30 31' ]]
-		return
-	fi
-	[[ -f "$ramdisk" && ! -L "$ramdisk" && -s "$ramdisk" ]] || return 1
-	cp -- "$source" "$dest/vmlinuz" && cp -- "$ramdisk" "$dest/initrd.img" || return 1
-	# Validate the copied bytes. A nonempty error page or partial pipeline is insufficient.
-	case "$VER" in
-	arm64|aarch64)
-		signature=$(od -An -tx1 -j 56 -N 4 "$dest/vmlinuz") || return 1
-		if [[ "$signature" != ' 41 52 4d 64' ]]; then
-			# Some ARM netboot images provide a gzip-compressed Linux Image.
-			gzip -t -- "$dest/vmlinuz" || return 1
-			signature=$(gzip -dc -- "$dest/vmlinuz" | od -An -tx1 -j 56 -N 4) || return 1
-			[[ "$signature" == ' 41 52 4d 64' ]] || return 1
-		fi
-		;;
-	*)
-		signature=$(od -An -tx1 -j 510 -N 8 "$dest/vmlinuz") || return 1
-		[[ "$signature" == ' 55 aa '*\ 48\ 64\ 72\ 53 ]] || return 1
-		;;
-	esac
-	gzip -t -- "$dest/initrd.img" && (set -o pipefail; gzip -dc -- "$dest/initrd.img" | cpio -it >/dev/null 2>&1)
-}
-
-function installnetExportLoader() (
-	umask 077
-	local homeDir output
-	homeDir=$(cd -P -- "$HOME" && pwd -P) || return 1
-	case "$homeDir" in /boot|/boot/*) return 1 ;; esac
-	output="$homeDir/loader"
-	if ! mkdir -- "$output" 2>/dev/null; then
-		[[ -e "$output" || -L "$output" ]] || return 1
-		output=$(mktemp -d "$homeDir/loader.XXXXXX") || return 1
-	fi
-	if ! installnetCopyBootPayload "$1" "$output" "$2" "${3:-}"; then
-		rm -f -- "$output/vmlinuz" "$output/initrd.img" "$output/netboot.xyz.iso"
-		rmdir -- "$output"
-		return 1
-	fi
-	printf 'Loader files: %s\n' "$output"
-)
-
-function installnetGrubRoot() {
-	local probe="$GrubCommandPrefix-probe" target="$1" filesystem partmap abstraction uuid module
-	filesystem=$("$probe" --target=fs "$target") || return 1
-	partmap=$("$probe" --target=partmap "$target") || return 1
-	abstraction=$("$probe" --target=abstraction "$target") || return 1
-	uuid=$("$probe" --target=fs_uuid "$target") || return 1
-	[[ "$filesystem" =~ ^[a-zA-Z0-9_]+$ && "$uuid" =~ ^[a-zA-Z0-9_-]+$ ]] || return 1
-	for module in $partmap; do
-		case "$module" in netbsd|openbsd) module=bsd ;; esac
-		[[ "$module" =~ ^[a-zA-Z0-9_]+$ ]] || return 1
-		printf '  insmod part_%s\n' "$module"
-	done
-	for module in $abstraction; do
-		[[ "$module" =~ ^[a-zA-Z0-9_]+$ ]] || return 1
-		printf '  insmod %s\n' "$module"
-	done
-	if [[ " $abstraction " == *' cryptodisk '* || "$abstraction" == *$'\ncryptodisk'* ]]; then
-		local cryptUUIDs cryptUUID
-		cryptUUIDs=$("$probe" --target=cryptodisk_uuid "$target") && [[ -n "$cryptUUIDs" ]] || return 1
-		for cryptUUID in $cryptUUIDs; do
-			[[ "$cryptUUID" =~ ^[a-zA-Z0-9_-]+$ ]] || return 1
-			printf '  cryptomount -u %s\n' "$cryptUUID"
-		done
-	fi
-	printf '  insmod %s\n  search --no-floppy --fs-uuid --set=root %s\n' "$filesystem" "$uuid"
-}
-
-function installnetGrubOptions() {
-	local bootOptions
-	[[ "$setInterfaceName" == 1 ]] && Add_OPTION="$Add_OPTION net.ifnames=0 biosdevname=0"
-	[[ "$setIPv6" == 0 ]] && Add_OPTION="$Add_OPTION ipv6.disable=1"
-	case "$linux_relese" in
-	debian|ubuntu|kali)
-		bootOptions="auto=true $Add_OPTION hostname=$HostName domain=$linux_relese quiet"
-		;;
-	alpinelinux)
-		local ipOption=ip=dhcp
-		if [[ "$IPStackType" == IPv6Stack ]]; then
-			[[ "$Network6Config" == isStatic ]] && ipOption="ip=$fakeIpv4:::$fakeIpMask::$interface6:::"
-		else
-			[[ "$Network4Config" == isStatic ]] && ipOption="ip=$IPv4::$GATE:$MASK::$interface4::$ipDNS:"
-			[[ "$BurnIrregularIpv4Status" == 1 ]] && ipOption="ip=$IPv4:::$ipMask::$interface4::$ipDNS:"
-		fi
-		bootOptions="alpine_repo=$LinuxMirror/$DIST/main/ modloop=$ModLoopUrl $ipOption $Add_OPTION"
-		;;
-	centos|rockylinux|almalinux|fedora)
-		ipv6ForRedhatGrub
-		bootOptions="$Add_OPTION inst.nomemcheck quiet $ipv6StaticConfForKsGrub"
-		[[ "$setAutoConfig" == 0 ]] || bootOptions="inst.ks=file://ks.cfg $bootOptions"
-		;;
-	*) return 1 ;;
-	esac
-	[[ -n "$ttyConsole" ]] && bootOptions="$bootOptions $ttyConsole"
-	[[ -n "$setConsole" ]] && bootOptions="$bootOptions --- console=$setConsole"
-	printf '%s' "$bootOptions"
-}
-
-function installnetPrepareGrub() (
-	umask 077
-	[[ "$loaderMode" == 0 && -n "$GRUBDIR" && -n "$GRUBFILE" ]] || return 1
-	local kind="$1" source="$2" ramdisk="${3:-}" cfg="$GRUBDIR/$GRUBFILE"
-	local payload entryId title kernelCmd initrdCmd kernelPath imagePath bootOptions option optionLine="" memdisk
-	local backup envFile envBackup probePath="$GrubCommandPrefix-mkrelpath" editEnv="$GrubCommandPrefix-editenv"
-	local -a options=()
-	# Serialize this script's preparations on the same GRUB directory.
-	exec {grubLock}<"$GRUBDIR" && flock -x "$grubLock" || return 1
-	payload=$(mktemp -d /boot/installnet.XXXXXX) || return 1
-	grubDraft="" envDraft="" keepPayload=0
-	trap '[[ -z "$grubDraft" ]] || rm -f -- "$grubDraft"; [[ -z "$envDraft" ]] || rm -f -- "$envDraft"; if [[ "$keepPayload" == 0 ]]; then rm -f -- "$payload/vmlinuz" "$payload/initrd.img" "$payload/memdisk" "$payload/netboot.xyz.iso"; rmdir -- "$payload"; fi' EXIT
-	trap 'exit 1' HUP INT TERM
-	installnetCopyBootPayload "$kind" "$payload" "$source" "$ramdisk" || return 1
-	entryId="${payload##*/}"
-	if [[ "$kind" == iso ]]; then
-		title='Bootable ISO Image: netboot.xyz'
-		memdisk="$ramdisk"
-		[[ -f "$memdisk" && -s "$memdisk" ]] && cp -- "$memdisk" "$payload/memdisk" || return 1
-		kernelCmd=linux16 initrdCmd=initrd16 optionLine=' iso raw'
-		kernelPath=$("$probePath" "$payload/memdisk") && imagePath=$("$probePath" "$payload/netboot.xyz.iso") || return 1
-	else
-		title="Install $Relese $DIST $VER"
-		# Keep the host's UEFI/BIOS kernel command variant. RHEL BLS configurations may lack inline entries.
-		kernelCmd=$(awk '$1 ~ /^linux(efi|16)?$/ && $2 ~ /^\// {print $1; exit}' "$cfg")
-		if [[ -z "$kernelCmd" ]]; then
-			kernelCmd=linux
-			if [[ "$GRUBTYPE" == isGrub2 && "$VER" =~ ^(amd64|x86_64)$ && "${CurrentOSVer:-}" =~ ^[0-9]+$ && "$CurrentOSVer" -le 8 ]]; then
-				[[ "$EfiSupport" == enabled ]] && kernelCmd=linuxefi || kernelCmd=linux16
-			fi
-		fi
-		initrdCmd="initrd${kernelCmd#linux}"
-		bootOptions=$(installnetGrubOptions) || return 1
-		[[ "$bootOptions" != *$'\n'* && "$bootOptions" != *$'\r'* ]] || return 1
-		read -r -a options <<< "$bootOptions"
-		for option in "${options[@]}"; do
-			optionLine+=" '${option//\'/\'\\\'\'}'"
-		done
-		kernelPath=$("$probePath" "$payload/vmlinuz") && imagePath=$("$probePath" "$payload/initrd.img") || return 1
-	fi
-	[[ "$kernelPath" =~ ^/[a-zA-Z0-9_./@+-]+$ && "$imagePath" =~ ^/[a-zA-Z0-9_./@+-]+$ && "$title" != *\'* && "$title" != *$'\n'* ]] || return 1
-	grubDraft=$(mktemp "$GRUBDIR/.installnet.cfg.XXXXXX") || return 1
-	cp -p -- "$cfg" "$grubDraft" || return 1
-	# Keep the installed menu and provider defaults. The new entry discovers its own filesystem.
-	{
-		printf '\nmenuentry '\''%s'\'' --id '\''%s'\'' --class os {\n' "$title" "$entryId" &&
-		installnetGrubRoot "$payload" &&
-		printf '  %s %s%s\n  %s %s\n}\n' "$kernelCmd" "$kernelPath" "$optionLine" "$initrdCmd" "$imagePath"
-	} >> "$grubDraft" || return 1
-	# A stock GRUB header consumes next_entry. Stage its environment separately.
-	if grep -Eq '^[[:space:]]*set[[:space:]]+default=[" ]*\$\{?next_entry' "$cfg" &&
-	   grep -Eq '^[[:space:]]*load_env([[:space:]]|$)' "$cfg"; then
-		envFile="$GRUBDIR/grubenv"
-		if [[ -L "$envFile" ]]; then
-			envFile=$(readlink -f -- "$envFile") && [[ -f "$envFile" ]] || return 1
-		fi
-		envDraft=$(mktemp "${envFile%/*}/.installnet.env.XXXXXX") || return 1
-		if [[ -e "$envFile" ]]; then
-			[[ -f "$envFile" ]] && cp -p -- "$envFile" "$envDraft" || return 1
-		else
-			"$editEnv" "$envDraft" create || return 1
-		fi
-		"$editEnv" "$envDraft" set "next_entry=$entryId" || return 1
-	else
-		# Older provider configurations use a numeric or fixed default instead of next_entry.
-		printf '\nset default="%s"\n' "$entryId" >> "$grubDraft" || return 1
-	fi
-	"$GrubCommandPrefix-script-check" "$grubDraft" || return 1
-	backup=$(mktemp "$GRUBDIR/$GRUBFILE.installnet.XXXXXX.bak") || return 1
-	if ! cp -p -- "$cfg" "$backup"; then
-		rm -f -- "$backup"
-		return 1
-	fi
-	if [[ -n "$envDraft" && -f "$envFile" ]]; then
-		envBackup=$(mktemp "${envFile%/*}/grubenv.installnet.XXXXXX.bak") || return 1
-		if ! cp -p -- "$envFile" "$envBackup"; then
-			rm -f -- "$envBackup"
-			return 1
-		fi
-	fi
-	keepPayload=1
-	if ! mv -fT -- "$grubDraft" "$cfg"; then
-		keepPayload=0
-		return 1
-	fi
-	if [[ -n "$envDraft" ]] && ! mv -fT -- "$envDraft" "$envFile"; then
-		if mv -fT -- "$backup" "$cfg"; then
-			keepPayload=0
-		else
-			printf 'GRUB rollback failed. Original configuration is preserved at %s\n' "$backup" >&2
-		fi
-		return 1
-	fi
-	printf 'GRUB configuration: %s\nGRUB backup: %s\n' "$cfg" "$backup"
-	if [[ -n "$envBackup" ]]; then
-		printf 'GRUB environment backup: %s\n' "$envBackup"
-	fi
-	if [[ -z "$envDraft" ]]; then
-		printf 'GRUB uses a fixed default. Restore the backup to revert the installer selection.\n'
-	fi
-	return 0
-)
-
-function installnetPrepareNetboot() (
-	local isoFile mirror memdisk candidate
-	if [[ "$loaderMode" == 0 ]] && { [[ "$EfiSupport" == enabled ]] || [[ ! "$VER" =~ ^(x86_64|amd64|i386)$ ]]; }; then
-		printf '%s\n' 'The netboot.xyz ISO GRUB entry requires x86 BIOS. Use --loader to export the ISO.' >&2
-		return 1
-	fi
-	if [[ "$IsCN" == cn ]]; then
-		mirror='https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/RedHat/NetbootXyz/netboot.xyz.iso'
-	else
-		mirror='https://boot.netboot.xyz/ipxe/netboot.xyz.iso'
-	fi
-	isoFile=$(mktemp /tmp/installnet-netboot.XXXXXX) || return 1
-	trap 'rm -f -- "$isoFile"' EXIT
-	trap 'exit 1' HUP INT TERM
-	printf 'Mirror: %s\n' "$mirror"
-	wget -qO "$isoFile" "$mirror" || return 1
-	if [[ "$loaderMode" == 1 ]]; then
-		installnetExportLoader iso "$isoFile"
-		return
-	fi
-	for candidate in /usr/share/syslinux/memdisk /usr/lib/syslinux/memdisk /usr/lib/syslinux/bios/memdisk; do
-		if [[ -s "$candidate" ]]; then
-			memdisk="$candidate"
+	GRUBDIR=""
+	GRUBFILE=""
+	for Count in "$4" "$5"; do
+		GRUBFILE=$(find "$6" -name "$Count")
+		if [[ -n "$GRUBFILE" ]]; then
+			GRUBDIR=$(echo "$GRUBFILE" | sed "s/$Count//g")
+			GRUBFILE="$Count"
 			break
 		fi
 	done
-	if [[ -z "$memdisk" ]] && command -v apt-get >/dev/null 2>&1; then
-		apt-get install -y syslinux-common || return 1
-		for candidate in /usr/share/syslinux/memdisk /usr/lib/syslinux/memdisk /usr/lib/syslinux/bios/memdisk; do
-			if [[ -s "$candidate" ]]; then memdisk=$candidate; break; fi
+	GRUBDIR=$(echo $GRUBDIR | awk '{print $1}')
+	if [[ -z "$GRUBFILE" ]] || [[ $(grep -c "insmod*" $GRUBDIR$GRUBFILE) == "0" ]] || [[ -n "$GRUBFILE" && $(grep -c "insmod*" $GRUBDIR$GRUBFILE) != "0" && "$EfiSupport" == "disabled" ]]; then
+		for Count in "$1" "$2" "$3"; do
+			# Don't support grub1 of CentOS/Redhat Enterprise Linux/Oracle Linux 6.x
+			if [[ -f "$Count""$4" ]] && [[ $(grep -c "insmod*" $Count$4) -ge "1" ]]; then
+				GRUBDIR="$Count"
+				GRUBFILE="$4"
+			elif [[ -f "$Count""$5" ]] && [[ $(grep -c "insmod*" $Count$5) -ge "1" ]]; then
+				GRUBDIR="$Count"
+				GRUBFILE="$5"
+			fi
 		done
 	fi
-	if [[ -z "$memdisk" ]]; then
-		printf '%s\n' 'Syslinux MEMDISK is required. Install syslinux-common (Debian) or syslinux (RHEL).' >&2
-		return 1
+	GRUBDIR=$(echo ${GRUBDIR%?})
+	if [[ $(awk '/menuentry*/{print NF}' $GRUBDIR/$GRUBFILE | head -n 1) -ge "1" ]] || [[ $(awk '/feature*/{print $a}' $GRUBDIR/$GRUBFILE | head -n 1) != "" ]] || [[ $(awk '/insmod*/{print $a}' $GRUBDIR/$GRUBFILE | head -n 1) != "" ]]; then
+		if [[ -n $(grep -w "grub2-.*" $GRUBDIR/$GRUBFILE) ]] || [[ $(type grub2-mkconfig) != "" ]]; then
+			GRUBTYPE="isGrub2"
+		elif [[ -n $(grep -w "grub-.*" $GRUBDIR/$GRUBFILE) ]] || [[ $(type grub-mkconfig) != "" ]]; then
+			GRUBTYPE="isGrub1"
+		elif [[ "$CurrentOS" == "CentOS" || "$CurrentOS" == "OracleLinux" ]] && [[ "$CurrentOSVer" -le "6" ]]; then
+			GRUBTYPE="isGrub1"
+		fi
 	fi
-	installnetPrepareGrub iso "$isoFile" "$memdisk"
-)
+}
 
+# We found out an expedite and critical bug of Alpine Linux 3.19+ and edge(based on testing version of 3.20 at Mar. 2024) is that
+# when restarting Ubuntu 22.04 or Redhat series to boot on grub in order to start Alpine's netboot kernel will be failed because of Alpine was updated
+# the new grub version of 2.12 and added a new parameter of 'fwsetup --is-supported' but it could not be recognized by grub 2.06 only on arm64 hardware.
+# Debian 12 was not effected.
+#
+# A valid solution is to download an always up-to-date 'grub.efi' file which offered by OpenSUSE and replace the original one before restart.
+# Grub 2.12 is compatible with 2.06 .
+#
+# In official image of Ubuntu 22.04 provided by Hetzner arm64, directory of "/boot/efi/EFI/ubuntu/" was not existed, we should use "grub-install" to rebuild it.
+#
+# http://ftp.kddilabs.jp/pub/debian/dists/bookworm/main/installer-arm64/current/images/netboot/debian-installer/arm64/grubaa64.efi
+#
+# Reference: https://wiki.alpinelinux.org/wiki/Release_Notes_for_Alpine_3.20.0
+#            https://gitlab.alpinelinux.org/alpine/aports/-/issues/15263
+#            https://fosstodon.org/@alpinelinux/111703786706332100
+function checkAndReplaceEfiGrub() {
+	if [[ "$VER" == "aarch64" || "$VER" == "arm64" ]] && [[ "$EfiSupport" == "enabled" ]] && [[ "$linux_relese" == 'alpinelinux' ]]; then
+		[[ "$AlpineVer1" == "3" && "$AlpineVer2" -ge "19" ]] || [[ "$DIST" == "edge" ]] && {
+			efiGrubFull=$(find "/boot/efi/EFI/" -name "*.efi" | grep -i "grub" | head -n 1)
+			[[ -z "$efiGrubFull" ]] && {
+				grub-install
+				efiGrubFull=$(find "/boot/efi/EFI/" -name "*.efi" | grep -i "grub" | head -n 1)
+			}
+			efiGrubDir=$(echo ${efiGrubFull%/*}"/")
+			efiGrubFile=$(echo $efiGrubFull | awk -F "/" '{print $NF}')
+			if [[ "$IsCN" == "cn" ]]; then
+				aarch64EfiGrubMirror="https://mirrors.tuna.tsinghua.edu.cn/opensuse/ports/aarch64/tumbleweed/repo/oss/EFI/BOOT/"
+			else
+				aarch64EfiGrubMirror="https://download.opensuse.org/ports/aarch64/tumbleweed/repo/oss/EFI/BOOT/"
+			fi
+			aarch64EfiGrubUrl="$aarch64EfiGrubMirror""grub.efi"
+			[[ -f $efiGrubFull ]] || die 'Cannot locate EFI GRUB.'
+			local replacement
+			replacement=$(mktemp "${efiGrubFull}.new.XXXXXX") || die 'Cannot stage EFI GRUB.'
+			wget -qO "$replacement" "$aarch64EfiGrubUrl" &&
+				[[ $(head -c 2 "$replacement") == MZ ]] &&
+				cp "$efiGrubFull" "$efiGrubFull.$(date +%s).bak" &&
+				mv -f "$replacement" "$efiGrubFull" || die 'EFI GRUB replacement failed. Do not reboot.'
+		}
+	fi
+}
+
+# $1 is "$VER".
 # For AWS arm64, "console=tty1 console=ttyS0,115200n8" must be added to menuentry of the grub in order to successfully rebooting to the netboot installer kernel and viewing graphis on serial console.
 # Note: When booting into a new grub menuentry that we generated, this is not suitable for amd64 architecture otherwise it will cause boot with "RETBleed attacks, data leaks possible!" and failed.
 #       Arm64 instances of Oracle Cloud need "console=tty1".
@@ -1435,11 +1173,15 @@ function checkConsole() {
 
 # $1 is $linux_relese, $2 is $RedHatSeries, $3 is $targetRelese
 function checkMem() {
-	TotalMem=$(awk '/^MemTotal:/ {print int($2 / 1024); exit}' /proc/meminfo)
-	if [[ ! "$TotalMem" =~ ^[1-9][0-9]*$ ]]; then
-		echo 'Unable to read system memory from /proc/meminfo.' >&2
-		exit 1
-	fi
+	# "dmesg" is most accurate to detect the actually valuable memory.
+	# Reference: https://blog.csdn.net/imliuqun123/article/details/126120360
+	# The constant ratio of threshold value(triggering the following conditions) and nominal value(the space of the memory which announced by cloud provider) is coefficient of "0.99".
+	# If it can't be divisible by number "4", we'll take a value that is the multiple of 4 and litter less than the former one.
+	TotalMem=$(($(dmesg | grep -i 'memory' | grep -i 'available' | awk -F ':' '{print $2}' | awk '{print $1}' | cut -d '/' -f 2 | tr -d "a-zA-Z") / 1024))
+	# Alternate methods but not clearly accurate for example "kdump" service occupied a part of memory.
+	[[ -z "$TotalMem" ]] && TotalMem=$(lsmem -b | grep -i "online memory" | awk '{print $NF/1024/1024}')
+	[[ -z "$TotalMem" ]] && TotalMem=$(($(cat /proc/meminfo | grep "^MemTotal:" | sed 's/kb//i' | grep -o "[0-9]*" | awk -F' ' '{print $NF}') / 1024))
+	[[ -z "$TotalMem" ]] && TotalMem=$(free -m | grep -wi "mem*" | awk '{printf $2}')
 
 	# "lowmem=+0, 1 or 2" is only for Debian/Kali.
 	# "lowmem=+2" is dangerous because it will cause net-installer-kernel booting failed in any memory capacity.
@@ -1554,20 +1296,10 @@ function checkVirt() {
 }
 
 function checkSys() {
-	# Remove AliYunDun(a guard process to support monitoring hardware status, scanning security breaches for alarm etc.) from Alibaba Cloud otherwise it will impede the installation.
-	aliyundunProcess=$(ps -ef | grep -i 'aegis\|aliyun\|aliyundun\|assist-daemon' | grep -v 'grep\|-i' | awk -F ' ' '{print $NF}')
-	[[ -n "$aliyundunProcess" ]] && {
-		timeout 5s wget --no-check-certificate -qO /root/Fuck_Aliyun.sh 'https://git.io/fpN6E' && chmod a+x /root/Fuck_Aliyun.sh
-		if [[ $? -ne 0 ]]; then
-			wget --no-check-certificate -qO /root/Fuck_Aliyun.sh 'https://gitee.com/mb9e8j2/Fuck_Aliyun/raw/master/Fuck_Aliyun.sh' && sed -i 's/\r//g' /root/Fuck_Aliyun.sh && chmod a+x /root/Fuck_Aliyun.sh
-		fi
-		bash /root/Fuck_Aliyun.sh
-		rm -rf /root/Fuck_Aliyun.sh
-	}
+	# Do not download or run an unrelated agent uninstaller on the source host.
 
-	rm -rf /swapspace
 	# Allocate 512 MB temporary swap to provent yum dead.
-	if [[ ! -e "/swapspace" ]]; then
+	if [[ ! -e "/swapspace" && ! -L "/swapspace" ]]; then
 		fallocate -l 512M /swapspace
 		chmod 600 /swapspace
 		mkswap /swapspace
@@ -1697,11 +1429,7 @@ function checkSys() {
 	# "kexec-tools" is also need to be removed because in environment of official template of Debian 12 on Tencent Cloud, whether it is executing on instance of "Lighthouse" or "CVM"(Cloud Virtual Machine).
 	# This component may cause the menuentry of grub which we had generated and wrote can't be booted successfully when rebooting the system.
 	# "kdump-tools" is a dependence of "kexec-tools".
-	if [[ "$loaderMode" == "0" ]]; then
-		apt purge inetutils-ping kdump-tools kexec-tools -y
-	else
-		apt purge inetutils-ping -y
-	fi
+	apt purge inetutils-ping kdump-tools kexec-tools -y
 	# Debian like linux OS necessary components.
 	apt install cpio curl dmidecode dnsutils efibootmgr fdisk file gzip iputils-ping jq net-tools openssl sudo tuned util-linux virt-what wget xz-utils -y
 
@@ -1813,36 +1541,37 @@ function checkVER() {
 function checkDIST() {
 	if [[ "$Relese" == 'Debian' ]]; then
 		SpikCheckDIST='0'
-		DIST="${tmpDIST,,}"
-		case "$DIST" in
-			7|7.*|wheezy) DIST=wheezy; DebianDistNum=7 ;;
-			8|8.*|jessie) DIST=jessie; DebianDistNum=8 ;;
-			9|9.*|stretch) DIST=stretch; DebianDistNum=9 ;;
-			10|10.*|buster) DIST=buster; DebianDistNum=10 ;;
-			11|11.*|bullseye) DIST=bullseye; DebianDistNum=11 ;;
-			12|12.*|bookworm) DIST=bookworm; DebianDistNum=12 ;;
-			13|13.*|trixie) DIST=trixie; DebianDistNum=13 ;;
-			14|14.*|forky) DIST=forky; DebianDistNum=14 ;;
-			*) DebianDistNum=0 ;;
-		esac
+		DIST="$(echo "$tmpDIST" | sed -r 's/(.*)/\L\1/')"
+		DebianDistNum="${DIST}"
+		echo "$DIST" | grep -q '[0-9]'
+		[[ $? -eq '0' ]] && {
+			isDigital="$(echo "$DIST" | grep -o '[\.0-9]\{1,\}' | sed -n '1h;1!H;$g;s/\n//g;$p' | cut -d'.' -f1)"
+			[[ -n $isDigital ]] && {
+				[[ "$isDigital" == '7' ]] && DIST='wheezy'
+				[[ "$isDigital" == '8' ]] && DIST='jessie'
+				[[ "$isDigital" == '9' ]] && DIST='stretch'
+				[[ "$isDigital" == '10' ]] && DIST='buster'
+				[[ "$isDigital" == '11' ]] && DIST='bullseye'
+				[[ "$isDigital" == '12' ]] && DIST='bookworm'
+				[[ "$isDigital" == '13' ]] && DIST='trixie'
+				[[ "$isDigital" == '14' ]] && DIST='forky'
+				# [[ "$isDigital" == '15' ]] && DIST='duke'
+				# Debian releases TBA reference: https://wiki.debian.org/DebianReleases
+				#                                https://en.wikipedia.org/wiki/Debian_version_history#Release_table
+			}
+		}
 		LinuxMirror=$(selectMirror "$Relese" "$DIST" "$VER" "$tmpMirror")
 	fi
 	if [[ "$Relese" == 'Kali' ]]; then
 		SpikCheckDIST='0'
-		DIST="${tmpDIST,,}"
+		DIST="$(echo "$tmpDIST" | sed -r 's/(.*)/\L\1/')"
 		[[ ! "$DIST" =~ "kali-" ]] && DIST="kali-""$DIST"
 		# Kali Linux releases reference: https://www.kali.org/releases/
 		LinuxMirror=$(selectMirror "$Relese" "$DIST" "$VER" "$tmpMirror")
 	fi
 	if [[ "$Relese" == 'AlpineLinux' ]]; then
 		SpikCheckDIST='0'
-		DIST="${tmpDIST,,}"
-		if [[ "$DIST" =~ ^v?([0-9]+)\.([0-9]+)(\.[0-9]+)?$ ]]; then
-			DIST="v${BASH_REMATCH[1]}.${BASH_REMATCH[2]}"
-		elif [[ "$DIST" != edge ]]; then
-			echo "Invalid Alpine branch: $DIST" >&2
-			exit 1
-		fi
+		DIST="$(echo "$tmpDIST" | sed -r 's/(.*)/\L\1/')"
 		# Recommend "edge" version of Alpine Linux to make sure to keep always updating.
 		AlpineVer1=$(echo "$DIST" | sed 's/[a-z][A-Z]*//g' | cut -d"." -f 1)
 		AlpineVer2=$(echo "$DIST" | sed 's/[a-z][A-Z]*//g' | cut -d"." -f 2)
@@ -2164,17 +1893,9 @@ function ultimateFormatOfIpv6() {
 
 function getIPv6Address() {
 	# Differences from scope link, scope host and scope global of IPv6, reference: https://qiita.com/_dakc_/items/4eefa443306860bdcfde
-	allI6Addrs=$(ip -6 -o addr show dev "$interface6" scope global | awk '
-		$3 == "inet6" && !/(^|[[:space:]])(tentative|dadfailed)([[:space:]]|$)/ {
-			if (/(^|[[:space:]])temporary([[:space:]]|$)/) {if (temporary=="") temporary=$4}
-			else {print $4; stable=1}
-		}
-		END {if (!stable && temporary!="") print temporary}')
-	i6Addr=$(printf '%s\n' "$allI6Addrs" | head -n 1)
-	i6AddrNum=$(printf '%s\n' "$allI6Addrs" | awk 'NF {n++} END {print n+0}')
-	if [[ "$Network6Config" == isDHCP && "$i6AddrNum" -gt 1 ]]; then
-		i6AddrNum=1
-	fi
+	allI6Addrs=$(ip -6 addr show | grep -wA 32768 "$interface6" | grep -wv "lo" | grep -wv "link\|host" | grep -w "inet6" | grep "scope" | grep "global" | awk -F " " '{for (i=2;i<=NF;i++)printf("%s ", $i);print ""}' | awk '{print $1}')
+	i6Addr=$(echo "$allI6Addrs" | head -n 1)
+	i6AddrNum=$(echo "$allI6Addrs" | wc -l)
 	collectAllIpv6Addresses "$i6AddrNum"
 	ip6Addr=$(echo ${i6Addr} | cut -d'/' -f1)
 	ip6Mask=$(echo ${i6Addr} | cut -d'/' -f2)
@@ -2189,7 +1910,7 @@ function getIPv6Address() {
 function transferIPv6AddressFormat() {
 	# Some Bi-Stack server has a public IPv4 address with a private IPv4 gateway and has a dhcp configuration for IPv6 stack,
 	# so we need to tell Debian installer IPv6 static configurations to config IPv6 network first by force.
-	[[ "$BiStackPreferIpv6Status" == "1" && "$tmpDHCP" != dhcp ]] && Network6Config="isStatic"
+	[[ "$BiStackPreferIpv6Status" == "1" ]] && Network6Config="isStatic"
 	# In some original template OS of cloud provider like Akile.io etc,
 	# if prefix of IPv6 mask is 128 in static network configuration, it means there is only one IPv6(current server itself) in the network.
 	# The following is the sample:
@@ -2665,12 +2386,12 @@ function getInterface() {
 	default6Route=$(ip -6 route show default | grep -A 3 "^default")
 	for item in ${Interfaces[*]}; do
 		[ -n "$item" ] || continue
-		awk -v dev="$item" '{for (i=1;i<NF;i++) if ($i=="dev" && $(i+1)==dev) found=1} END {exit !found}' <<< "$default4Route"
+		echo "$default4Route" | grep -q "$item"
 		[ $? -eq 0 ] && interface4="$item" && break
 	done
 	for item in ${Interfaces[*]}; do
 		[ -n "$item" ] || continue
-		awk -v dev="$item" '{for (i=1;i<NF;i++) if ($i=="dev" && $(i+1)==dev) found=1} END {exit !found}' <<< "$default6Route"
+		echo "$default6Route" | grep -q "$item"
 		[ $? -eq 0 ] && interface6="$item" && break
 	done
 	interface="$interface4 $interface6"
@@ -2692,15 +2413,18 @@ function getInterface() {
 	# So we need to comfirm whether adapter name is renamed and whether we should inherit it into new system.
 	[[ -n "$interfaceSelect" ]] && {
 		interface="$interfaceSelect"
-		read -r interface4 interface6 <<< "$interfaceSelect"
-		interface6="${interface6:-$interface4}"
+		interface4="$interface"
+		interface6="$interface"
 	}
 	if [[ -n "$GrubCmdLine" && -z "$interfaceSelect" ]] || [[ "$interface4" =~ "eth" ]] || [[ "$interface6" =~ "eth" ]] || [[ "$linux_relese" == 'kali' ]] || [[ "$linux_relese" == 'alpinelinux' ]]; then
 		setInterfaceName='1'
 	fi
 	[[ -z "$tmpDHCP" ]] && {
 		if [[ "$1" == 'CentOS' || "$1" == 'AlmaLinux' || "$1" == 'RockyLinux' || "$1" == 'Fedora' || "$1" == 'Vzlinux' || "$1" == 'OracleLinux' || "$1" == 'OpenCloudOS' || "$1" == 'AlibabaCloudLinux' || "$1" == 'ScientificLinux' || "$1" == 'AmazonLinux' || "$1" == 'RedHatEnterpriseLinux' || "$1" == 'OpenAnolis' || "$1" == 'CloudLinux' ]]; then
-			[[ ! $(find / -maxdepth 5 -path /*network-scripts -type d -print -or -path /*system-connections -type d -print) ]] && return 0
+			[[ ! $(find / -maxdepth 5 -path /*network-scripts -type d -print -or -path /*system-connections -type d -print) ]] && {
+				echo -ne "\n[${red}Error${plain}] Invalid network configuration!\n"
+				exit 1
+			}
 			NetCfgWhole=()
 			tmpNetCfgFiles=""
 			for Count in $(find / -maxdepth 5 -path /*network-scripts -type d -print -or -path /*system-connections -type d -print); do
@@ -2827,6 +2551,9 @@ function getInterface() {
 				NetCfgFile="$FileName"
 				NetCfgDir="$FileDirection"
 				NetCfgWhole="$NetCfgDir$NetCfgFile"
+			else
+				echo -ne "\n[${red}Error${plain}] Invalid network configuration!\n"
+				exit 1
 			fi
 		fi
 	}
@@ -2892,120 +2619,133 @@ function ipv6ForRedhatGrub() {
 	fi
 }
 
-# Return auto/static from the active connection or a matching per-device stanza.
-function installnetNetworkProfileMode() {
-	local family="$1" dev="$2" cfg="$NetCfgWhole" uuid method kind file prefix
-	[[ -n "$dev" ]] || return 1
-	if command -v nmcli >/dev/null 2>&1; then
-		uuid=$(LC_ALL=C nmcli -t -f UUID,DEVICE connection show --active 2>/dev/null | awk -F: -v dev="$dev" '$2 == dev {print $1; exit}')
-		if [[ -n "$uuid" ]]; then
-			method=$(LC_ALL=C nmcli -g "ipv$family.method" connection show uuid "$uuid" 2>/dev/null)
-			case "$method" in auto|dhcp) echo auto; return ;; manual) echo static; return ;; esac
-		fi
-	fi
-	case "$networkManagerType:$NetCfgFile" in
-	ifupdown:*)
-		kind=inet
-		[[ "$family" == 6 ]] && kind=inet6
-		for file in "$cfg" /etc/network/interfaces /etc/network/interfaces.d/* /run/network/interfaces.d/*; do
-			[[ -f "$file" ]] || continue
-			method=$(awk -v dev="$dev" -v kind="$kind" '$1 == "iface" && $2 == dev && $3 == kind {print tolower($4); exit}' "$file")
-			case "$method" in auto|dhcp) echo auto; return ;; static) echo static; return ;; esac
-		done
-		;;
-	netplan:*)
-		[[ -f "$cfg" ]] || return 1
-		prefix="network_ethernets_${dev}_"
-		parseYaml "$cfg" | awk -v prefix="$prefix" -v fam="$family" '
-			index($0,prefix)==1 {
-				split(substr($0,length(prefix)+1),field,"="); value=tolower(field[2]); gsub(/"|[[:space:]]/,"",value)
-				if (field[1] == "dhcp" fam && value ~ /^(true|yes)$/) automatic=1
-				if (fam == 6 && field[1] == "accept_ra" && value ~ /^(true|yes)$/) ra=1
-				if (field[1] ~ /^addresses_[0-9]+$/ && ((fam == 6) == (index(value,":") > 0))) manual=1
-			}
-			END {if (automatic) print "auto"; else if (manual) print "static"; else if (ra) print "auto"}'
-		;;
-	*:*.nmconnection)
-		[[ -f "$cfg" ]] || return 1
-		awk -v dev="$dev" -v base="${NetCfgFile%.nmconnection}" -v fam="ipv$family" '
-			{gsub(/^[[:space:]]+|[[:space:]]+$/,"")}
-			/^\[/ {section=substr($0,2,length($0)-2); next}
-			section=="connection" && /^interface-name[[:space:]]*=/ {sub(/^[^=]+=[[:space:]]*/,""); bound=$0}
-			section==fam && /^method[[:space:]]*=/ {sub(/^[^=]+=[[:space:]]*/,""); method=tolower($0)}
-			END {if (bound==dev || (bound=="" && base==dev)) {
-				if (method ~ /^(auto|dhcp)$/) print "auto"; else if (method=="manual") print "static"
-			}}' "$cfg"
-		;;
-	*:ifcfg-*)
-		file="${cfg%/*}/ifcfg-$dev"
-		[[ -f "$file" ]] && cfg="$file"
-		[[ -f "$cfg" ]] || return 1
-		awk -F= -v fam="$family" -v dev="$dev" -v base="${cfg##*/}" '
-			/^[[:space:]]*[A-Za-z_][A-Za-z_0-9]*[[:space:]]*=/ {
-				key=toupper($1); gsub(/[[:space:]]/,"",key)
-				if (match($2,/[^[:space:]"\047#]+/)) value[key]=substr($2,RSTART,RLENGTH)
-			}
-			END {
-				if (value["DEVICE"] != dev && (value["DEVICE"] != "" || base != "ifcfg-" dev)) exit
-				if (fam == 4) {
-					proto=tolower(value["BOOTPROTO"])
-					if (proto ~ /^(dhcp|bootp)$/) print "auto"; else if (proto ~ /^(static|none)$/ || value["IPADDR"] != "") print "static"
-				} else {
-					if (tolower(value["IPV6_AUTOCONF"]) == "yes" || tolower(value["DHCPV6C"]) == "yes") print "auto"
-					else if (value["IPV6ADDR"] != "") print "static"
-				}
-			}' "$cfg"
-		;;
-	esac
-}
+# If original system using DHCP, skip IP address, subnet mask, gateway, DNS server settings manually.
+# In many DHCP servers, manual settings may cause some additional problems.
+# For example, in Hetzner's machine, the network configuration of official template is DHCP for IPv4, STATIC for IPv6,
+# If we config both IPv4 and IPv6 as STATIC, IPv4 network will failure, even though according to the bullshit network config guide which provided by Hetzner:
+# https://docs.hetzner.com/cloud/servers/static-configuration/
+# So we need to distinguish whether IPv4 is DHCP or STATIC and whether IPv6 is DHCP or STATIC separately and clearly.
 
-function installnetNetworkMode() {
-	local family="$1" dev="$2" mode="" dynamic routeProto
-	if [[ -n "$dev" ]]; then
-		mode=$(installnetNetworkProfileMode "$family" "$dev")
-		if [[ -z "$mode" ]]; then
-			dynamic=$(ip "-$family" -o addr show dev "$dev" scope global 2>/dev/null | awk '
-				/(^|[[:space:]])(dynamic|temporary)([[:space:]]|$)/ && !/(^|[[:space:]])(tentative|dadfailed)([[:space:]]|$)/ {print 1; exit}')
-			if [[ "$family" == 4 && -n "$dynamic" ]]; then
-				mode=auto
-			elif [[ "$family" == 6 ]]; then
-				# A dynamic v6 address can be SLAAC. Classify it as automatic only with
-				# corroborating evidence for this link, without claiming DHCPv6.
-				routeProto=$(ip -6 route show dev "$dev" 2>/dev/null | awk '
-					{for (i=1;i<NF;i++) if ($i=="proto" && ($(i+1)=="ra" || $(i+1)=="dhcp")) {print $(i+1); exit}}')
-				[[ -n "$dynamic" && -n "$routeProto" ]] && mode=auto
+# $1 is $CurrentOS, $2 is $CurrentOSVer, $3 is $IPStackType
+function checkDHCP() {
+	getInterface "$1"
+	IPv4DhcpStatus=$(ip -4 -o addr show dev $interface4 | grep -w "inet" | grep -wv "lo\|host" | grep -w "scope global*\|link*" | grep -i "dynamic" | head -n1)
+	# IPv6 DHCPv6 can’t be reliably by detecting via `ip -6 addr show`: the `dynamic` flag is common for SLAAC/temporary privacy addresses,
+	# and many networks use SLAAC for addressing while DHCPv6 only provides options (e.g., DNS), so the presence of an IPv6 address doesn’t prove DHCPv6 is in use.
+	IPv6DhcpStatus=$(ss -uapn 2>/dev/null | grep -w $interface6 | awk '/:546[[:space:]]/{print $NF}' | sed -n 's/.*pid=\([0-9]\+\).*/\1/p' | head -n1)
+	[[ -z "$tmpDHCP" ]] && {
+		if [[ "$1" == 'CentOS' || "$1" == 'AlmaLinux' || "$1" == 'RockyLinux' || "$1" == 'Fedora' || "$1" == 'Vzlinux' || "$1" == 'OracleLinux' || "$1" == 'OpenCloudOS' || "$1" == 'AlibabaCloudLinux' || "$1" == 'ScientificLinux' || "$1" == 'AmazonLinux' || "$1" == 'RedHatEnterpriseLinux' || "$1" == 'OpenAnolis' || "$1" == 'CloudLinux' ]]; then
+			# RedHat like linux system 8 and before network config name is "ifcfg-interface", deposited in /etc/sysconfig/network-scripts/
+			# RedHat like linux system 9 and later network config name is "interface.nmconnection", deposited in /etc/NetworkManager/system-connections/
+			# In some templates like RockyLinux 9 x64 of DigitalOcean, both "/etc/sysconfig/network-scripts/ifcfg-eth0" and "/etc/NetworkManager/system-connections/ens3.nmconnection" are existed.
+			# in "ifcfg-eth0", BOOTPROTO=none; in "ens3.nmconnection", [ipv4] method=auto. the actually network adapter is "eth0", so the vaild network config file name is "ifcfg-eth0".
+			# So we need to check the type of the network configuration file to determine whether the method of config is dhcp or static.
+			if [[ "$NetCfgFile" =~ "ifcfg" ]]; then
+				# "BOOTPROTO=dhcp" is for IPv4 DHCP, "=none" or "=static" is Static.
+				# "IPv6_AUTOCONf=yes" or "DHCPV6C=yes" is IPv6 DHCP, "=no" is IPv6 Static.
+				# For IPv6 STATIC configuration, "IPv6_AUTOCONf=no" or "DHCPV6C=no" doesn't exist is allowed.
+				# For IPv6 DHCP configuration, "IPv6_AUTOCONf=yes" or "DHCPV6C=yes" is necessary.
+				# Reference: https://access.redhat.com/documentation/en-us/red_hat_enterprise_linux/6/html/deployment_guide/s1-networkscripts-interfaces
+				if [[ "$3" == "IPv4Stack" ]]; then
+					Network6Config="isDHCP"
+					[[ -n $(timeout 4s grep -Ewirn "BOOTPROTO=none|BOOTPROTO=\"none\"|BOOTPROTO=\'none\'|BOOTPROTO=NONE|BOOTPROTO=\"NONE\"|BOOTPROTO=\'NONE\'|BOOTPROTO=static|BOOTPROTO=\"static\"|BOOTPROTO=\'static\'|BOOTPROTO=STATIC|BOOTPROTO=\"STATIC\"|BOOTPROTO=\'STATIC\'" $NetCfgWhole) ]] && Network4Config="isStatic" || Network4Config="isDHCP"
+				elif [[ "$3" == "BiStack" ]]; then
+					[[ -n $(timeout 4s grep -Ewirn "BOOTPROTO=none|BOOTPROTO=\"none\"|BOOTPROTO=\'none\'|BOOTPROTO=NONE|BOOTPROTO=\"NONE\"|BOOTPROTO=\'NONE\'|BOOTPROTO=static|BOOTPROTO=\"static\"|BOOTPROTO=\'static\'|BOOTPROTO=STATIC|BOOTPROTO=\"STATIC\"|BOOTPROTO=\'STATIC\'" $NetCfgWhole) ]] && Network4Config="isStatic" || Network4Config="isDHCP"
+					[[ -n $(timeout 4s grep -Ewirn "IPV6_AUTOCONF=yes|IPV6_AUTOCONF=\"yes\"|IPV6_AUTOCONF=YES|IPV6_AUTOCONF=\"YES\"|DHCPV6C=yes|DHCPV6C=\"yes\"" $NetCfgWhole) ]] && Network6Config="isDHCP" || Network6Config="isStatic"
+				elif [[ "$3" == "IPv6Stack" ]]; then
+					Network4Config="isDHCP"
+					[[ -n $(timeout 4s grep -Ewirn "IPV6_AUTOCONF=yes|IPV6_AUTOCONF=\"yes\"|IPV6_AUTOCONF=YES|IPV6_AUTOCONF=\"YES\"|DHCPV6C=yes|DHCPV6C=\"yes\"" $NetCfgWhole) ]] && Network6Config="isDHCP" || Network6Config="isStatic"
+				fi
+			elif [[ "$NetCfgFile" =~ "nmconnection" ]]; then
+				# In NetworkManager for Redhat 9 and later, IPv4 and IPv6 share the same config method and value like the following sample:
+				#
+				# [ethernet]
+				#
+				# [ipv4]
+				# method=auto
+				#
+				# [ipv6]
+				# addr-gen-mode=eui64
+				# method=auto
+				#
+				# So we need to import the function "checkIpv4OrIpv6ConfigForRedhat9Later" to confuse.
+				# which "method=auto or manual" is belonged to [ipv4], which "method=auto or manual" is belonged to [ipv6].
+				checkIpv4OrIpv6ConfigForRedhat9Later "$NetCfgDir" "$NetCfgFile" "ipv4" "method="
+				NetCfg4LineNum="$NetCfgLineNum"
+				checkIpv4OrIpv6ConfigForRedhat9Later "$NetCfgDir" "$NetCfgFile" "ipv6" "method="
+				NetCfg6LineNum="$NetCfgLineNum"
+				if [[ "$3" == "IPv4Stack" ]]; then
+					Network6Config="isDHCP"
+					[[ $(timeout 4s sed -n "$NetCfg4LineNum"p $NetCfgWhole) == "method=auto" ]] && Network4Config="isDHCP" || Network4Config="isStatic"
+				elif [[ "$3" == "BiStack" ]]; then
+					[[ $(timeout 4s sed -n "$NetCfg4LineNum"p $NetCfgWhole) == "method=auto" ]] && Network4Config="isDHCP" || Network4Config="isStatic"
+					[[ $(timeout 4s sed -n "$NetCfg6LineNum"p $NetCfgWhole) == "method=auto" ]] && Network6Config="isDHCP" || Network6Config="isStatic"
+				elif [[ "$3" == "IPv6Stack" ]]; then
+					Network4Config="isDHCP"
+					[[ $(timeout 4s sed -n "$NetCfg6LineNum"p $NetCfgWhole) == "method=auto" ]] && Network6Config="isDHCP" || Network6Config="isStatic"
+				fi
+			fi
+		elif [[ "$1" == 'Debian' ]] || [[ "$1" == 'Kali' ]] || [[ "$1" == 'Ubuntu' ]] || [[ "$1" == 'AlpineLinux' ]]; then
+			if [[ "$networkManagerType" == "ifupdown" ]]; then
+				# Debian network configs may be deposited in the following directions.
+				# /etc/network/interfaces or /etc/network/interfaces.d/interface or /run/network/interfaces.d/interface
+				if [[ "$3" == "IPv4Stack" ]]; then
+					Network6Config="isDHCP"
+					[[ $(timeout 4s grep -iw "iface" $NetCfgWhole | grep -iw "$interface4" | grep -iw "inet" | grep -ic "auto\|dhcp") -ge "1" ]] && Network4Config="isDHCP" || Network4Config="isStatic"
+				elif [[ "$3" == "BiStack" ]]; then
+					[[ $(timeout 4s grep -iw "iface" $NetCfgWhole | grep -iw "$interface4" | grep -iw "inet" | grep -ic "auto\|dhcp") -ge "1" ]] && Network4Config="isDHCP" || Network4Config="isStatic"
+					[[ $(timeout 4s grep -iw "iface" $NetCfgWhole | grep -iw "$interface6" | grep -iw "inet6" | grep -ic "auto\|dhcp") -ge "1" ]] && Network6Config="isDHCP" || Network6Config="isStatic"
+				elif [[ "$3" == "IPv6Stack" ]]; then
+					Network4Config="isDHCP"
+					[[ $(timeout 4s grep -iw "iface" $NetCfgWhole | grep -iw "$interface6" | grep -iw "inet6" | grep -ic "auto\|dhcp") -ge "1" ]] && Network6Config="isDHCP" || Network6Config="isStatic"
+				fi
+				# Configure method in OVH can't boot with dhcp.
+				[[ -n $(timeout 4s grep "accept_ra" $NetCfgWhole) ]] && {
+					Network4Config="isStatic"
+					Network6Config="isStatic"
+				}
+			elif [[ "$networkManagerType" == "netplan" ]]; then
+				# For netplan(Ubuntu 18 and later), if network configuration is Static whether IPv4 or IPv6.
+				# in "*.yaml" config file, dhcp(4 or 6): no or false doesn't exist is allowed.
+				# But if is DHCP, dhcp(4 or 6): yes or true is necessary.
+				# Typical format of dhcp status in "*.yaml" is "dhcp4/6: true/false" or "dhcp4/6: yes/no".
+				# The raw sample processed by function "parseYaml" is: " network_ethernets_enp1s0_dhcp4="true" network_ethernets_enp1s0_dhcp6="true" ".
+				[[ ! -z "$NetCfgWhole" ]] && {
+					dhcp4Status=$(parseYaml "$NetCfgWhole" | grep "$interface4" | grep "dhcp")
+					dhcp6Status=$(parseYaml "$NetCfgWhole" | grep "$interface6" | grep "dhcp")
+				}
+				if [[ "$3" == "IPv4Stack" ]]; then
+					Network6Config="isDHCP"
+					[[ "$dhcp4Status" =~ "dhcp4=\"true\"" || "$dhcp4Status" =~ "dhcp4=\"yes\"" ]] && Network4Config="isDHCP" || Network4Config="isStatic"
+				elif [[ "$3" == "BiStack" ]]; then
+					[[ "$dhcp4Status" =~ "dhcp4=\"true\"" || "$dhcp4Status" =~ "dhcp4=\"yes\"" ]] && Network4Config="isDHCP" || Network4Config="isStatic"
+					[[ "$dhcp6Status" =~ "dhcp6=\"true\"" || "$dhcp6Status" =~ "dhcp6=\"yes\"" ]] && Network6Config="isDHCP" || Network6Config="isStatic"
+				elif [[ "$3" == "IPv6Stack" ]]; then
+					Network4Config="isDHCP"
+					[[ "$dhcp6Status" =~ "dhcp6=\"true\"" || "$dhcp6Status" =~ "dhcp6=\"yes\"" ]] && Network6Config="isDHCP" || Network6Config="isStatic"
+				fi
 			fi
 		fi
-	fi
-	# Existing consumers use isDHCP for automatic setup (including SLAAC).
-	if [[ "$mode" == auto ]]; then echo isDHCP; else echo isStatic; fi
+		rm -rf "$tmpNetcfgDir"
+	}
+	[[ -z "$IPv4DhcpStatus" ]] && Network4Config="isStatic"
+	[[ -z "$IPv6DhcpStatus" ]] && Network6Config="isStatic"
+	[[ "$Network4Config" == "" ]] && Network4Config="isStatic"
+	[[ "$Network6Config" == "" ]] && Network6Config="isStatic"
 }
 
-# $1 is $CurrentOS, $2 is $CurrentOSVer, $3 is $IPStackType.
-function checkDHCP() {
-	NetCfgWhole="" NetCfgFile="" networkManagerType=""
-	getInterface "$1"
-	[[ -z "$tmpDHCP" ]] || return 0
-	Network4Config=isDHCP Network6Config=isDHCP
-	[[ "$3" == IPv6Stack ]] || Network4Config=$(installnetNetworkMode 4 "$interface4")
-	[[ "$3" == IPv4Stack ]] || Network6Config=$(installnetNetworkMode 6 "$interface6")
-	if [[ -n "$tmpNetcfgDir" ]]; then
-		rm -rf -- "$tmpNetcfgDir"
-	fi
-}
-
-# Apply the existing GCP installer workaround only during automatic detection.
+# $1 is "$tmpDHCP", $2 is "$virtWhat", $3 is "$virtType".
+# For GCP, network config method for netboot kernel must be static.
+# In official template of Debian 10-11, Ubuntu 20.04-22.04 of GCP, the result of "virt-what" can only be shown as "kvm", so we need to figure out the actual manufacturer from both "$virtWhat" and "$virtType".
 function setDhcpOrStatic() {
-	case "${1,,}" in
-	dhcp|auto|automatic|true|yes|1) Network4Config=isDHCP Network6Config=isDHCP ;;
-	static|manual|none|false|no|0) Network4Config=isStatic Network6Config=isStatic ;;
-	'')
-		local provider="$2 $3"
-		if [[ "${provider,,}" == *google* ]]; then
-			Network4Config=isStatic Network6Config=isStatic
-		fi
-		;;
-	esac
+	[[ "$1" == "dhcp" || "$1" == "auto" || "$1" == "automatic" || "$1" == "true" || "$1" == "yes" || "$1" == "1" ]] && {
+		Network4Config="isDHCP"
+		Network6Config="isDHCP"
+	}
+	[[ "$1" == "static" || "$1" == "manual" || "$1" == "none" || "$1" == "false" || "$1" == "no" || "$1" == "0" || -n $(echo $2 $3 | grep -io 'google') ]] && {
+		Network4Config="isStatic"
+		Network6Config="isStatic"
+	}
 }
 
 # $1 is "in-target", $2 is "/etc/network/interfaces", $3 is "/etc/sysctl.d/99-sysctl.conf".
@@ -3178,136 +2918,6 @@ function DebianModifiedPreseed() {
 	fi
 }
 
-# Quote one single-line value for the generated Alpine ash script.
-function quoteDdConfigValue() {
-	printf "'%s'" "${1//\'/\'\\\'\'}"
-}
-
-function writeDebianDdStage() {
-	printf '%s\n' "$DDURL" >/tmp/boot/installnet-dd.url &&
-	printf '%s\n' "$DEC_CMD" >/tmp/boot/installnet-dd.decoder &&
-	printf '%s\n' "$IncDisk" >/tmp/boot/installnet-dd.disk &&
-	cat >/tmp/boot/installnet-dd <<'INSTALLNET_DD'
-# POSIX ash, including Debian's busybox-udeb without pipefail.
-write_dd_image() (
-	dd_url=$1
-	dd_decoder=$2
-	dd_disk=$3
-	case "$dd_url" in
-		http://?*|https://?*) ;;
-		*) echo 'DD: expected an HTTP(S) image URL.' >&2; exit 1 ;;
-	esac
-	case "$dd_decoder" in
-		'gunzip -dc'|xzcat|cat) ;;
-		*) echo 'DD: unsupported image decoder.' >&2; exit 1 ;;
-	esac
-	if ! [ -b "$dd_disk" ] || ! command -v "${dd_decoder%% *}" >/dev/null; then
-		echo 'DD: block device or decoder unavailable; image write did not start.' >&2
-		exit 1
-	fi
-	dd_state=$(mktemp -d /tmp/installnet-dd.XXXXXX) || exit 1
-	trap 'rm -rf "$dd_state"' 0
-	dd_write_failed() {
-		if [ -f "$dd_state/write.started" ]; then
-			[ -f "$dd_state/write.ok" ] || echo 'DD: disk write or flush failed.' >&2
-			printf 'DD: %s may be partially overwritten. Reboot suppressed.\n' "$dd_disk" >&2
-		else
-			echo 'DD: response, decoder, or write preparation failed before the disk was opened. Reboot suppressed.' >&2
-		fi
-		exit 1
-	}
-	trap dd_write_failed HUP INT TERM
-	(
-		LC_ALL=C wget --no-config --server-response --no-verbose \
-			--max-redirect=10 --tries=1 --timeout=30 \
-			-o "$dd_state/http" -O - -- "$dd_url" && : >"$dd_state/download.ok"
-	) | (
-		case "$dd_decoder" in
-			'gunzip -dc') gunzip -dc ;;
-			xzcat) xzcat ;;
-			cat) cat ;;
-		esac && : >"$dd_state/decode.ok"
-	) | (
-		# Buffer one block only. Do not open the disk on an empty response.
-		dd of="$dd_state/prefix" bs=64k iflag=fullblock count=1 status=none || exit 1
-		[ -s "$dd_state/prefix" ] || exit 1
-		# Check the actual GET. Wget can return success for HTTP 300 or
-		# 206, and an HTTP-to-FTP redirect may still deliver a body.
-		LC_ALL=C awk '/^  HTTP\/[0-9.]+ [0-9][0-9][0-9]( |$)/ { code = $2 }
-			END { exit !(code ~ /^2[0-9][0-9]$/ && code != 204 && code != 205 && code != 206) }' \
-			"$dd_state/http" || exit 1
-		if [ "$(wc -c <"$dd_state/prefix")" -lt 65536 ]; then
-			# EOF already arrived. Reject a short stream if a phase failed.
-			[ -f "$dd_state/download.ok" ] && [ -f "$dd_state/decode.ok" ] || exit 1
-		fi
-		: >"$dd_state/write.started" || exit 1
-		(
-			cat "$dd_state/prefix" && cat && : >"$dd_state/feed.ok"
-		) | dd of="$dd_disk" bs=1M iflag=fullblock conv=fsync
-		[ "$?" -eq 0 ] && [ -f "$dd_state/feed.ok" ] && : >"$dd_state/write.ok"
-	)
-	if [ -f "$dd_state/download.ok" ] && [ -f "$dd_state/decode.ok" ] && [ -f "$dd_state/write.ok" ]; then
-		exit 0
-	fi
-	[ -f "$dd_state/download.ok" ] || echo 'DD: download did not complete successfully.' >&2
-	[ -f "$dd_state/decode.ok" ] || echo 'DD: decoder did not complete successfully.' >&2
-	dd_write_failed
-)
-
-# Debian installer only. Locate a Windows startup directory on this disk.
-configure_dd_ntfs() (
-	dd_parts=$(list-devices partition) || exit 1
-	dd_mount=$(mktemp -d /tmp/installnet-ntfs.XXXXXX) || exit 1
-	trap 'rmdir "$dd_mount"' 0
-	dd_ntfs_failed=0
-	for dd_part in $dd_parts; do
-		case "$dd_part" in
-			"$disk"[0-9]*|"$disk"p[0-9]*) ;;
-			*) continue ;;
-		esac
-		[ "$(blkid -c /dev/null -s TYPE -o value "$dd_part")" = ntfs ] || continue
-		if ! ntfs-3g "$dd_part" "$dd_mount"; then
-			dd_ntfs_failed=1
-			continue
-		fi
-		dd_startup=
-		for dd_dir in "$dd_mount/ProgramData/Microsoft/Windows/Start Menu/Programs/"[Ss]tartup; do
-			if [ -d "$dd_dir" ]; then dd_startup=$dd_dir; break; fi
-		done
-		if [ -n "$dd_startup" ]; then
-			dd_copy=0
-			cp -f /net.bat "$dd_startup/net.bat" || dd_copy=$?
-			umount "$dd_mount" || exit 1
-			exit "$dd_copy"
-		fi
-		[ ! -d "$dd_mount/Windows" ] || dd_ntfs_failed=1
-		umount "$dd_mount" || exit 1
-	done
-	exit "$dd_ntfs_failed"
-)
-
-IFS= read -r url </installnet-dd.url || exit 1
-IFS= read -r decoder </installnet-dd.decoder || exit 1
-IFS= read -r disk </installnet-dd.disk || exit 1
-if ! list-devices disk | grep -Fxq -- "$disk"; then
-	echo 'DD: configured disk is not in the installer disk list. Reboot suppressed.' >&2
-	exit 1
-fi
-# Anna resolves the proper installer dependencies (including the FUSE version).
-if ! anna-install wget-udeb ntfs-3g-udeb || ! command -v ntfs-3g >/dev/null; then
-	echo 'DD: installer packages unavailable; image write did not start.' >&2
-	exit 1
-fi
-write_dd_image "$url" "$decoder" "$disk" || exit 1
-if ! blockdev --rereadpt "$disk" || ! udevadm settle --timeout=30 || ! configure_dd_ntfs; then
-	echo 'DD: image written, but partition refresh or NTFS setup failed. Reboot suppressed.' >&2
-	exit 1
-fi
-# The preseed hook keeps partman blocked while reboot is pending or on failure.
-/sbin/reboot
-INSTALLNET_DD
-}
-
 function DebianPreseedProcess() {
 	if [[ "$setAutoConfig" == "1" ]]; then
 		# Debian security mirror of Tsinghua University: https://mirrors.tuna.tsinghua.edu.cn/help/debian/
@@ -3328,8 +2938,10 @@ function DebianPreseedProcess() {
 		fi
 		# Despite VMware and Virtualbox are some kinds of virtualizations but Cloud kernel isn't suitable for them otherwise Debian series will meet a fatal when booting into the newly installed system.
 		[[ -n "$setRaid" || "$ddMode" == '1' || -n $(echo $virtWhat | grep -io 'vmware\|virtualbox') ]] && AddCloudKernel=""
-		ddWindowsEarlyCommandsOfAnna='anna-install wget-udeb ntfs-3g-udeb'
+		ddWindowsEarlyCommandsOfAnna='anna-install ntfs-3g-udeb wget-udeb'
 		tmpDdWinsEarlyCommandsOfAnna="$ddWindowsEarlyCommandsOfAnna"
+		setNormalRecipe "$linux_relese" "$disksNum" "$setSwap" "$setDisk" "$partitionTable" "$setFileSystem" "$EfiSupport" "$diskCapacity" "$IncDisk" "$AllDisks"
+		setRaidRecipe "$setRaid" "$disksNum" "$AllDisks" "$linux_relese"
 		# Debian 11 and former versions couldn't accept irregular IPv6 format configs, they can only be recognized by Debian 12+ and Kali, dd mode(base system is Debian 12) prefer IPv4 to config network.
 		if [[ "$BiStackPreferIpv6Status" == "1" ]]; then
 			if [[ "$interfacesNum" -ge "2" ]] || [[ "$linux_relese" == 'debian' && "$DebianDistNum" -le "11" ]] || [[ "$ddMode" == '1' ]]; then
@@ -3396,7 +3008,7 @@ function DebianPreseedProcess() {
 		# d-i netcfg/no_default_route boolean true
 		# d-i netcfg/confirm_static boolean true
 		DebianModifiedPreseed "in-target" "/etc/network/interfaces" "/etc/sysctl.d/99-sysctl.conf"
-		cat >/tmp/boot/preseed.cfg <<EOF
+		cat >"${bootWork}/boot/preseed.cfg" <<EOF
 ### Unattended Installation
 d-i auto-install/enable boolean true
 d-i debconf/priority select critical
@@ -3405,7 +3017,7 @@ d-i debconf/priority select critical
 d-i debian-installer/locale string en_US.UTF-8
 d-i debian-installer/country string US
 d-i debian-installer/language string en
-d-i debian-installer/allow_unauthenticated boolean true
+d-i debian-installer/allow_unauthenticated boolean false
 d-i console-setup/layoutcode string us
 d-i keyboard-configuration/xkb-keymap string us
 
@@ -3459,23 +3071,16 @@ d-i time/zone string ${TimeZone}
 d-i clock-setup/ntp boolean true
 d-i clock-setup/ntp-server string ntp.nict.jp
 
-EOF
-		if [[ "$ddMode" == 1 ]]; then
-			writeDebianDdStage || exit 1
-			cat >>/tmp/boot/preseed.cfg <<EOF
-### Raw image installation
+### Get harddisk name and Windows DD installation set up
 d-i preseed/early_command string ${ddWindowsEarlyCommandsOfAnna}
-d-i partman/early_command string /bin/sh /installnet-dd; while :; do sleep 3600; done
-
-EOF
-		else
-			printf 'd-i partman/early_command string ( %s ) || { while :; do sleep 3600; done; }\n' "$PartmanEarlyCommand" >>/tmp/boot/preseed.cfg
-		fi
-		cat >>/tmp/boot/preseed.cfg <<EOF
+d-i partman/early_command string \
+[[ -n "\$(blkid -t TYPE='vfat' -o device)" ]] && umount "\$(blkid -t TYPE='vfat' -o device)"; \
+${PartmanEarlyCommand} \
+umount /media || true; \
 
 ### Partitioning
-# Leave existing LVM/MD removal decisions to partman. An array or VG may
-# include disks outside the installation scope.
+d-i partman-lvm/device_remove_lvm boolean true
+d-i partman-lvm/device_remove_lvm_span boolean false
 d-i partman-lvm/confirm boolean true
 d-i partman-lvm/confirm_nooverwrite boolean true
 d-i partman-partitioning/confirm_write_new_label boolean true
@@ -3484,6 +3089,7 @@ d-i partman/confirm boolean true
 d-i partman/confirm_nooverwrite boolean true
 ${defaultFileSystem}
 d-i partman/mount_style select uuid
+d-i partman-md/device_remove_md boolean true
 ${FormatDisk}
 
 ### Package selection
@@ -3500,7 +3106,7 @@ popularity-contest popularity-contest/participate boolean false
 ### Grub
 d-i grub-installer/only_debian boolean true
 d-i grub-installer/with_other_os boolean true
-d-i grub-installer/bootdev string ${StorageBootDisks}
+d-i grub-installer/bootdev string ${IncDisk}
 d-i grub-installer/force-efi-extra-removable boolean true
 d-i debian-installer/add-kernel-opts string net.ifnames=0 biosdevname=0 ipv6.disable=1 ${serialConsolePropertiesForGrub}
 grub-pc grub-pc/hidden_timeout boolean false
@@ -3524,344 +3130,6 @@ EOF
 }
 
 # The parameter which be passed into the function after 10th order must be included with "{}".
-# The installer and the Alpine programs below are released as one reviewed version.
-function unpackInstallNetAlpinePayload() {
-    if ! ( set -o pipefail; base64 -d <<'INSTALLNET_ALPINE_PAYLOAD' | tar -xzf - -C "$1"
-H4sIAAAAAAACA+19a3PcSHLgflX/ihqQnCYlotEvgmRrW15KpGbo1csi5dm1pGGgG9VsLNFAD4Am
-xZG04d31XfjCvogLR/jDXVxc3DnuHA47fGFH+KN/zSnG5/vkv3CZWVVAAd3Nhx4caQatGXajUJWV
-VZWVlVmVlbnlj72AWw597QZeUouHP3nPnzp87HabvuFT+G6st5oNlSbSGw270fgJq//kCj6TOHEi
-qP4nP87PwmdWzwssJx5WFioLbIvogN3zgskLNok5M+CNwZyYJUPOXD5wJn7C4iH3/Vqlwl/wPrtl
-ufzYSpLTOmve+rxRqXhBzKNkN0jCu57Pl1fYy8q1AfzqLjYq1/yw7yReGHQXm5VrET/kL/YhW+B2
-F1sVeAuVP5iMuovLhxEfM3OHmQEzFrV8BjwiMIO9Yv1Jwky3w8xBY6VyzRuwp0/hrarBYN0uM3p8
-EEaQ+/nzm9iEoHJNq2RZ/mQma6wACO5PA/kMgDiDhEc5GBFPJlHAGtgywDvmLjM9KPdSQnwdMeqW
-OHG9IMW58roCfbzNfZ5w6lAPJpzn+CzuR944YV4Sc3/AkpCNI37MgwR/9jjDfp4kUIcXULGAn7D4
-NE74qFaJAPsBs3jStxBpv+bKyXwnDAY1JO5EzxNNAh9A+7ElB1OUQrx2A8jt+wC9z+PYiU5ZPxyN
-wwDwiGsVZ3zEJmPXSTj9dFyX9YA2IE/EJ4nnx4yGDHoCYX3Bkzwt9QEb73ASUa8COHxG8ugaVhSG
-icS5JrIZCOIxd1xZLGaDKBylvYV9WavsBv1tLz5StGLIZ4MtKthAIs7JEau+HEce9OVi83V1pULo
-3PeiKIzSolraecUFnn/Is8JpynlF970R/yPozrSkSjivIHbQIyeOT8LI/RL6HABQpsUGkXjxtcFe
-MlWcva4C8Snoxkql7+CkXpwuA6RVXbQXq9dX2M2bDP7y/jBk1fteHHvBIcMCbCxLsCEUqVXZrc+b
-N4E4vYQ1oAyPnX4ljoePHj7eT9son89roqCVfR4nj/k4jL0kjE5TGLNengcw4AlgerTlOuNEG6x8
-8nlAdh8dtzP6gofzCtzf2vt5WgAfziWnfjJx/N1xe2/SA9wyosqnnwfmi639nbQsPpxXwNty3Ujj
-tIZKOK/gSeQlfHcc3xm5aVktLV+c2CJn1djSsjBmWYeIwtjGOjMMxPO5mI/t+4427eXzRTvafhTx
-gfdiqqNl+gVq/wJYoF47Pp9bzJ7qb/tyHW7P6nH7Al1u633+ZRgnD5xRhr9KOA+LYy/CfvK+Jf69
-lzjJJE6BzHp5HkAQEYCVwxoVhz5/FIVjEBk8Ht8Noy+iSS9jH2dmm9f0s0upzoh5ctfx/GbPKTZo
-6s35rUnuh4mrA8Dn84r54cl9ProfutmAZEnnFa5kskpWBNeDhi6pLDAgbD90XGTi2co+Ct1xFPZ4
-zJzApawg3JFYAm/8MByj5BF/M+H8W85CkLNGsMyzEYev01rlGogn9wAmd6HWic/je16cdI1+1G81
-+7AgJG3mjY9tFvjxQX/cbq3Tr0ky2GDHAycxQGoKI6wJyu6CFBPj6rM4C+hN5oYgbil0obVaKYDj
-wvIJcmTfhCE/9voZ+nESjuGFEHx8r2fJF6afxPkEpF7sp9tO/2gyzmQeFg5oIJlLUgU8iXUImg/d
-DoRmxSg5Q47J2MQ8tTDyDqHr2eefs/6YKp6Zo5jKXr2ak382AER2yycJlbPGF7dZfOKM2QmOYcR7
-sE7DUAOSeTF8GjYJtaw6CifQVjNhzxYfP3y4f3cPfuBifwDiKzOeLe79cg/TjSr76U93Ht6FwRg4
-qnLTh/qZNQoSC3GIx04fRuNafwh9y+p2vT79bnRE2E6l4+8wmE6HoRVSJ0mcVBabWCFUFth+yEbO
-EdI2vToGLuQymO4jB4fQP714P3hC+j2g/uDuAQk8WvvxN+aPtZ4gEcnI8BVI0B8pXceszuoGu3WL
-GoYC+ACq6RH6qDmgmIs0lhePkdgiJeoA46ok0YSDooXlQfi2cu9EUyCZUtmiJsxai6lwao0cL8jy
-9p0+6BHWsRNZ9BPBIjawKOEMGE1A1AYuQVAqUrupLjrPqjr4qlXNKqhaabkqm42pAM/dQ1B+QJjD
-UQMugwpNIdv8CrGwJQvPqwYA7J0G/WEUBh5wrwSkbKE/DJ3IPXEiXhme9IGCj5gZ49zDztX1H+SI
-PHB6QCwgvVaI5w5YFQmisxQ/C6oz5WeYw0OSj2kRArBCLk6LPwtOeVylZQrHACC7omMjD5esrxd+
-71EYJbXrFn5B019Kyfl11VIthRT83z0Q1II4PxDy7JR6tcCGSTKOO5Z14h15NTFKPvYksJBDSrTu
-yDL8QEKBPqVNAPGCucP+uO+m2p58VGNjfR37jtNHTeMYpqcFTbAWLImpyEvanFZgQZQYngC4CAss
-WLMKwPBhF0GlJKTXJNVCN/JoALMsZqZDKmbAI2QMUqYntZCYNkGUqVZWzKjkmUmQtlqwlFQzzwFE
-agDy8nF6w4D2TtkkFlp3JFXq6Zoqo+P8q2Q0PtDwn1cMWg7ihtdPMdCGFcZGI5e8HgPz8GU+RaOa
-GfVogFCrweL4feFCqNlgIfy+cCF4OwJBnWXltJSCvnNhoKjrICb4fXYhJS1lio4JfMho6sIS8XMT
-pYyXmsLymvj3HLDAxDV0pA6DGMmfF26J1GNkUfz5Nj2bFZ3RuVLHuQxKqNxIlPDnBbvYvlQf2xfp
-ZFookcHDbHX6KMbSMo+7E2FQqwiRw7nx4oy5tSN4OlC6XUkFSpRTCXhv4vkuG4I+FOdmt0gRS1c8
-5n3cgMLJgiwkAjQAtBADGs31Wh3+NZj4LCrditEOG8Kp0S83xLU4be+cCuypCjodBfpCFVDTzPSV
-egzHPRB0C7WLCga8Xu906mkFGQDagphVYjCjxKjvxMlYqtOzCzX1tlAhWHgD0GDiM0o0p0pEoJnw
-6KwyrakylGeq87ErA+jKqaGnRAFxMVOWb+Xfqx/MvFsoCaDvYQdK3VguZUf8dAQy4iSG/2QSSinf
-gt6BS+XiS7Uz+Fq+DRJQTFCgOc0LLMwBfGFwcP2i7dHIGQ1i+rUKGWBCRkk/lXuYF4NcmvA+yLer
-tAQqQQjVMbGhvMpCmKfRiRcriZtyILRkCOUBH1yLYnbigagEE6gfjj1gGVKQy3amsUQPFMd8Kq20
-2W6uQBdbBql9J5DoaVg3cIM5gjT/FCHGITvhdDChUAdJH5ibf4oYAMXBGl3T1nlQalUTRNWq+/Ki
-wFDLUhECCImnuS1sWPoNKUBTsiH6QIqK2M5BCJrRCWkjQh2NNUHs0EuGkx6IOCNLE8fkbxNXeqvn
-hz2rv9ZoNfimU29t9OqbGxsNt+W224Nea41v2BtrDd6u2/31NdvScal5wcK9xsYm1Of0x6ADvVIa
-CKT0gXDyKTHnbgRovhItlvosHlh4wXgCigoePtSlLpvvKgJf6D6qoJCmqlBd+ljKUOJACQbL6M09
-WkIpDhP17q/pKxOUtLB4uhoJyVtK8SjE036Ffn6hFqcZezty0wSamt9M+ay4maKdgVxLD0G8wDWT
-MPSBjicRkENzEMPSgmcWshp2iJtOftzzj+AvNA0mrCyBBycm0QE79kbs5JDTVoQUwBWA9HwJZOhn
-T7eBseJBSBg8e245zCGSw92WLnMmSSg7RJVNfwjZuqBPZzVQIYRbc9MiTJwe6adiZ+w0CSZpQPaY
-X7arLtdDQnG+7xxBI1jPdwLgAmFCPMg5DoH4c9OWpIwYciIXCnH/RtGB2KJLG4IE8FLsGakVAMFW
-riXhpD/UEugU7wnwoCMewTQWG6AGclv9rC4MmNwYBR7VH3ppzbO3S3NoCMD7p2PelcCBb+mJPqxh
-us4KTUd+yVzQxqCen+88frBz7+Gj/b0utvTMPdQKfzFGlTMro1JuP3y4f+/h1vbO465xSFmVMnuK
-WrBSZWkXxRwhh2fmETQwQ9RAFbsOSenhXKYYC6kLuMMqzXW5PsgTTrHTKBisIxYaHMeEB2ql0ZtL
-59Bi76vyk/JzmY+YKkTXH8Dy4yL2H81mfcr+o95eK+0/rtL+Q5p/wEfyTlxcHz3c2/0FLaLAqVDG
-uf9wf1vkekSSHciDtEcCk1aswlFIZ/OuoicJcpIMwyju3OMeSKqHXhiFUBu8M6c+rL7CQAIAFhXP
-eFsZOsf8oD9y0aiE9ilxd8Y8BgbTMKQhSjABdoGGKDeZsLYIWYA7uch16JTbASFyEvWBQwurC1i/
-gNMIg45VhpvbqCARmwFBEcQOZ8APxGuqVpp+oLVLVqEUK6nOaBIcoDgPygkZvzB2kHQRw5sg3XiD
-BBJgqVBNYTKrXEaxv2QKtOogQduRnxl6XZCFlljMOeMdLI7U7juPnoCc7BzyDoud0Rh3vmF4+haQ
-OwzdCQinq3iwA9IeQy35kEeoUPfx4MP3YGU1NpaMCqy2B/3x5IAAycYssAZokwImPOLuNYzb4vIQ
-7TXMgDX0ijTcViDzUzFSsNQBVFjssN9eCksD44G1BT0kepf6kaGcH3UXXzY7Zv01PAaANDy25KNY
-MSChLRM8F42MXq6px/DE8RJIsFVC9A08ravi4SARKRsqJeGOD8+b9CwBHgBBNNBWCB/YDQl1BVuT
-hLD20jtEFN4hgvAll7IbLFcEf0Tf4GtRMf7CCgEU9Wo8woWOdiyOHf8m0sggcvooI6CFkM85aIxB
-PBnj2owKnE6qjRjxpzz1WrNImuJFQ9TThClzZaPXLAxfc2r8moUBbE6NYDM/hM3pMWwWB7E5axSb
-ahSb6Zg0s3FsqnFsyoFspiPZlEOplROD2cxGs6mGsynG00VbjmUBmZmSVKg211N4EFLwMiUzURS7
-2U1w7ywBLvO8OJhn9DgeEgM3dJHdEIRjrA1+ewar3t75YvfBSynBGUvu0pKxypaX3QQEuJXrjXp9
-xXKT11XBPWZw5sYKsA3uHJEcnh5vzWDSSlnBc3g8OIZO7TrZbxMeUG2bxBEsO07ELQCI/280lU1a
-XMM6Cvz8reFu1s+GO7u5zRU8+E0iWD5oZ2e6ndu7e/uPd28fbO/s3Xm8+2h/9+GDrrRVMkjdBD1C
-rIthbEbc52h69Tzl8weeC0NDllzm3S6rJiGoVzxaXmysdLuG5xovD+NJb9kyrFXDWF1srtxMrbqE
-0dXr6hR0fcIaYp15KkwooTZDqzytPqWH2FC5cClj1acd4DQ86jyv4m9CDX4TVMZmNn0OMM1yAU0b
-CeoytAz6dnmxvtpYBbJn2XNz5bWoBRYyVPSePNi6v3PwEMFPxEiEhWZCC7+F6mRG5EugQU0XiwvF
-lDJjfMV9ECU4stGlGP9bXopXnpHV5ox2GnpVGfQoB52l6aNCrapSgJ/+3s+2Or7yjjw89UkcL0Cd
-1XeiQxDGxCE9KMbD8AQUY3Y48Vxpu3FIx2C+Ds8LBmE0Iu2SOT2UJBx3BLo99LCjb2sJ7hbX9LJ7
-nLOfnnl2eCuXX//9y3BCm3ikFupK3YmXDOlZimwdpu9dnQVu5Jyy/tAJ8MgYxc0R2q/AQ++Ucdej
-xsyWPItAZ0/y1kqmdw7CWZMcdzAOoOOQkGjbpEBEaFqjpnFqn9PAqUnLKL52jg9nUyy+lOQqwNRr
-9TrAJPMLErmo1gEzh8zKLwNiVj143O02VaVrNG8k6AyErECHiSsHdohUsqWUiDv2IMUIvOEV9chy
-EIIUwnF/bswDlwf905UKvDygBe3gqJe23fr6Ph/tY2rHejnNqHJQ872B4Jxjx5sGt4WpuLt6WZAZ
-39NxlV2hvVHVpm+KBWaswSkPxZyw7riINqzoekFY1HXwtO6L3s7GVS7Wk66oU0KiRTvpFvEort61
-xkCs3xMrocWbBl/qBbp2gYOncf0iEjS2eSaliMuCAehYIG4QFl3secSxu9hir9nOg2144w2EhHML
-tDaB2nKGGma26DUJFzdJa5FLGJGg5POpMpPHjYg0XQUWhFUNvRPHB7nhr+DbWTS5B+lvRZQEEHtn
-Gt5dSH17gsxhqtFdIf0swqOsGuXligLp6bgT6ckC04SnQ0opr4DJpUhPrwm4GaiQYvSexKjR3wsP
-D0GI2w1SbhPHQ8bRIsr34iGq5JwOdGENjulcG9WQlbyqczIMKyinx8FkBJVQ36bkHsdpL2V5FgEY
-M5NgPJPM0aLGwlGwdvb2t25bL/s3bhCByxHu31At1CuSuM2sTb67cJX3dve+3Nm+YMXQ/JmVQnqh
-rpM+GuiRNGe6DMQ4mm5ygVBFJQXmOlQMGVIzHT/Dqg3SRyV9JkkPhI/JiwtUKO8bpIVpC8YwXhHH
-yAM8F5i6YyCboMGkNmjw6rS+Tca4k9KRE1M8AYWBeOUCPdxixi9c9suhAWur8Ysh++UID+XxN8Nf
-FZFfrP3EjFQCoiuuHtXw6lEefH7ay9arkth4GAJo/vWnn9XNzefXV1ixGnbzJmS5vkIs0XVOY9JL
-ZSZAb8NuAzcVr4cRvc1eL8nXkK9lp9mgOVP56DVks1Um4lCgKkKNKffRFg6WQ3TxJeZ7TfixxZeA
-x2sQTSdRLNQDcWIE0IbRhYBl5QEYYvtaDIGAJZeHYqFCPiBa/ILeIxqZLe+1V4StBNt9xJa9EQzc
-MXdXZsl9lM0bd408f/HGaTMWWA84VwclR2BkEcdNGtpYRODIU5FZQXJ/KDZ1gCtAqRTu4rI3Zmab
-kQ0DSPEJa9To3yyOQU17icf0y163cdP7affB3ZvejRsrtAYveqAwxlHfWFGL0rJ3o7EiFyZYreVK
-u5Dy0Q50VxQn7NAPe4C3Nz5up9rit/L6G2CZ1xinUEcDFRaDSsLifjjmCtosjgdifsJmrJnqEp9F
-l/hyC/6M4VsDpjGBpaKPXTxj0Oi+DowYms/gd4Ws33F4XO8QlhTUyJyYncIwMbSk9gLHL6wueDBp
-4Skj9gYsUjEH1qdTAEBK+0TUt7is7fiyBtUFvbP/i312A3onAsXNDGujU+yuml87DMNDH2+6jdjP
-grilP79i2TZcyvmMHN8Wt5CI351b+50vFQKwODgjr9b3w4k78NEU5GcNMlZqnVGnaKA9pwr7wzXQ
-zhp4du1nNrBp1+1Oe71eF386IKmc1VokumwCaN2cjjySxplD3xTH2tD75iDeSw0/nLFX88be4BTV
-Zx0DUWuuUvu8Su15ldpTldrts6o9p7E4Bc5pLM0Scx9+md88NN9Pc4vV2pep9pwGC5YijPfoogBd
-YUC+4cUHyAKVNCklddktKTrSCkwkC8Zm3q1J5vzgbrfbpvMRWowyRt0WfLqS2qEhv2af/ZpZXz9F
-EeDGorWijsTzeX4Kq+arVwx+3WLNtbVCrtfymxLrlSzppcxHj9Xibif2dtrcBnUMmWyKpMzmJWMw
-ardAdZ7NAtxd8tG2HrcH6Baw2L/zgsMV2aN6L9p6L0qRSCR7YmXpgBwkBrsuX5AQRAv57BLXO6oE
-mS7br+t6mfxo29loL8ceHYWhYdqYDldgSVvRicCeJgJ7NhHYRn51luMBkla9ooYRhIzA5S+W41Wj
-Y6x0u/XCIGKOmAEtPP0aaGHLvOuYg85za16uTqeTvZMvk9G4G8vfQVdsGUO2VWZ8DkoavF3RoAS3
-GsXy8dj3EkCQOVAEkJTJQ/4i6danydnnwWEyXHZWpsiaLTtPveefwbqrJYsXqhC8X7nVniL3rHSh
-K55bM/IiZjdupAmv0/mgtxO7Oo9civhn3Y3iVBJbE/n8WM2tjYtNujNmmT09y+ypWWZns0wKWZlM
-EuFVuA6ixEfj5BREdv7NxPFjJQlBXivbMYYRZN1bZCCZWv5WZsl1yFme6ildbSGY8y43ETRpUIh4
-aX2pmNfIn1OQrW1BQYKOkdM7rYxm+HVkCe+lilQjmO4C2neVVaTW20bu8BzIkq6H7T6CGSJ8Saht
-U3F4vlJJz8cRz9yB+cq8bWd7RR29zxBiBYdhe9m+dLqXTxfDFtWWtEFZ013uJbNVj5fMxlpMZxcK
-AF6p7Bhqt3lubmzxE9oIxrxpE+YXuC96ISujb9/NL0b52cMAmJmR36ee3xDc+cvqybaY5hd5pLYC
-qES2UXAGWvn9KUPfIjmjGrr7hNrIljDWlz0tSGx+OaXEgCSiF6T5d4FSdrGUbZxHBk/EXoih7Uak
-FKSbuJT2cz+uz5PeJEgm1oS+vhf/T2u2vbZW9P+0vtYs7f8+Uf9PV+DhSJDrB/NwhJKBMlqf9m+U
-t2FGT0diEp3n6ag6w9NRtUJbFjjxZB51T5zSxd9af3AIjd7cNAfOEejJKq16tW6SzJOr8pSEhje/
-5E4U6x5TxJhve4cejOHZENJtxWqtinTRyJwvNS7pfSkDZRVBNd8RVPNH4dnpE3HE5I0LjoFUwoU9
-OM1xLNS+GJjLe3Aabz/Ya2jo4uOFCjXzhZofh6+omb6WfjwOosZ2YTjti42nXRhQ+0IjemXuqGa6
-SqIdD81VkthaOLvYW3uu2t5+8vgelCLr0YBcbVASeoEaF1jo9s6dgzv3twu5ReKs/Ala5yWzPApO
-vTkPTa3AHohC0KGn80Hmc5wHOpUwnkR+Ck1PvMCQvT9HWd+7268L+typfb9Od2o/OK87tXPc7swS
-ytWWGwxlQIgD1mIekFcuutX7GdMEd4D7WSq6D90x3o8fgQ7gjZ1kOH2llM6SXnybu8Ja3d7uQNd8
-M/Ei6JCx0z9yDjmUChxljVhjuyPcxSK2B4i4dMOIFBEhOgEkoR+IgwhxjwoEq1WQxfr+hHyxbfOe
-5wRVaOIkPu2FL8yJy3tkKYvHXGNvzPEabk0w3APXPfBG4g7OcuUaPE1wLjfop8v7oYuiVVM8krTf
-qlyTAqHITPuq167haVnHsn7v+it1bvZ7JBbCq1QwxPbzF2NyE8CcgH25v/9oeW+FEQIMWGdePqTS
-JCFqNUqcZK3Vw0nwLdoMuP3qqxff9p3kFfw/q17tgousT0KaWydRwFNm9mTFpNs8F4SQuyH2MkNr
-aYldf61fGEv9+maY9IhUIQPe6QkjhYdOBzclimfQgSIEdBOMg4N2YbiGjY5AtcUOYegbyJLOx/Da
-s+vWfkGfFU3PvJZEzphV5dVkaihBMqqsTnAFlSDFcFd4XL4mdv313MIlpNCYuXYd4Nq1a7Nzhqor
-s26hy76iwdApA38SD5moNm3yNXVLGPMvxWTDDSo+zEVUS/1TFh7zSN7mrck7wAyHnbyduDXhYSsd
-S9mPdKv8Wm6KxsAlYr6qhmYVMRKoASioTuyaC+wUJ6FtDGoD7qYDW4EKZ+Cg2oLDlo7hazkOhf5m
-Xz55xHYf7LP9ncf3K9dgfl67d+dg69697h15WG0GoSlWG/iNriF4ZCr0xVtI6YXw8AzbaJoj5wVk
-cD10fNFt1CFPgky228Bf4iS826rL3KE+cDitDWY+ZCbe68pm/+efsw67pWV0w5MAjwRwkCvXgNiQ
-scydwbkpvMKyBzGHr9GkXmH0JZMoIX3EyToDCaokj8ICuz0ZoM0OekMRszAM/NOausmJg5YNIx6L
-BPJoTHVpDaAA+w8HXa0q5ZCmF3ft9hHzBr5z2B3A3BdVkI0j9G8sBJwAK9fmH06QmM0A9zyXa4Hd
-GXI0JAL0hOLAvtjZr7GvkAzwaoS8PBpPhAsj9LuC7JW16nWgXoLQrNurdLNDsl5Ytcy7kEXRA80n
-WIphyXS57wHloBeE0EVfhxnhSXtlRiCeWWhqUHt+g5HJQfZnmb1aXLHoLq3LWZe2FXDshHk3Neuz
-ZXqH9grNrOAima/Sm8+6gHI7/7iWf7RXcLeCqHWKVPXuk1aDy2j72Wc/ne7uFSBtP2H22lrL1tnX
-Att5eJc5fsQd95Q5EboFoHn9K+wwhwkjoTiB9yM8SnXYeIiULjnXLA6oz4/03kA+R0q8BSogppEn
-9ALn1XMvy8kyi7qwF+HN1LwZcC4nLk0bjdgFzwQib9yfQePBcXcQg5SmyBy9byDHIwI3Fn8Pupd/
-Q3bnM9qrKhVvZ7VPzOPKrKXnkt054722JGXLtTiHpx4/p8b8KibfpYs2ipy0Zy1nJnbaqVoFzh34
-DK4UEi4EtrCMVEA1kccwKFXcpWPfwoZgJieILWeRyWD6LmNOQ5Uzagounul/0w9PmjkLz3TP2zH7
-qDsNPHTzKr21/Oob9g0fTUxvdKjRL9nlZtD3hk4B5fzLM1BFSDVxfRPd82ZNtXJnVCahXQOxI48E
-daXI+QfUMGOR9Hwj33zCYaY/ktTQOC9x63DkVsAcACjs41Bi0ZxuKQSyjEoyqREkoFVhjBTGiSlk
-F3F7TnKm+aKJrPS1cIUjrtuRiCW1WVgypWtbfAOrBIxmKlSLuVRBb3DbJOHCoPmhqNkckOQ5syVa
-Cdo9epk9Lyxct15XFBA8BFdvit01G/LIwYuhogRuMBxhY14w0znOAzsDuUtS+wJ7OAAKx6MS6pVY
-XF4cgmCTdiQLJqMemgZ4JGeEkZjdKJ/g4RUpuNi/Pj90+qcCTk1C3+M+rj4nQw90fVym8UBGXjdM
-DXawsDw+oo146Y6b0f6MiUc5cp+CidWf/G+TUb8zxpsIuW4ztOn4GKDdF76MpR0XCht0KRWdbau7
-ulXl0RbhpRZtcu4CL6A1CMQCfIQs2fxtva6ukHduZTQFb7sGaVQCJ2sRKzPS9wk6Llpc7vlHwBxB
-mNr/5aMdvMx77PgTLhAwih4HxEcKpQk5FALk+Yuk+Qr+tPBP+9WLQfyql0SDWJ1vYOeCes+ZOrpI
-UaRrtLIqPGkj19syt279RRw/PYrTr2/Llcll8w/qClcd5N2FqUFp5N73QDQ5SlPkZQYqKJBW2Goc
-j3yfa1c3pqogO7PGFDqCEd0JJ75YpKQzb9oREmdBivilGzbleUnSqSBywYZSmBlaEneJVLq92526
-A8KY7v94+YvHT24jd723+2DnAP48+UXXePq18fz6imE9a5D/xhpIN6h4dxsGOg5WI6DOecmLWL6P
-psYTuSllpD84YDOHK8XM+vrp0w459+48f36ddo20BIvFFojCedwUajOqmkZO9hZ8ZW7W9ONPFHjR
-hWoz79QfT53FNMuGC8RYnRt0Z85xjVnAZBe7rYs5rm4UjORzm7g467F+ojBFEK6r0UwSClqtkdwU
-FGqVsp2ciDlukc+m6H02pwcMtkV3kzmUcMmvExtwq7rm0+2a7jJ4Bp2BlFHzBsiv4m6d9bwwBszw
-sVs3LltgilIP55BqHi10NDEf6DmvixR4OJcEaRdDbTnTRvmqGsZmvQZ6HPoIza9v6nUTX4uu/oyl
-5wgCSDdJTkkxZFrCHqUYs1tfc621uklsEyRKU/kVRRxXZg/cWd1zVt9oGDVy6NUvODQfsOK5A6Tc
-ZYozDVUa5xnARqe3MgwFXSk+57QEV/Blabh+Xl5xngKN1rncAuKruAU0YOv+lhjaOSOlN9ya1wsA
-ZP4AnEEdqKteJQW+34YBwNfv2lmziUbskJJXYGqTEmphEVczuI0zmLaWeuExX83rDJiR/EZLEZWk
-VWQH0iSLbgzOKGPkUTG0Ir4TJ+9xVYpxE8eMgvMXqA+48lx8ofkgHH2aV/yAuMB04wrS75wxuSKx
-56Ogqo9IfHn9412CXsuj3W21kShZLurrwu4SIzrhAUze0EJ7pm0vqU7G0y+en7HPIfxpyI2BnGNs
-aZRnFePH5KHrJZQdDRZRv2eWUSaCME576AZGm2bzIuKocXz1+bNnz61nzz6XcddEsNT4VTIaf/Xw
-8farxTzsV4czOipTnTTkleElIp9aeL6uPtOfm+f1wJStDpaeSrwElLx5TgFa/uV5UC8W56VQ/iKh
-TrI6FigEjDJ3XKjmY59UF6bhC0njzCAyhRLXclFFRE0irIgekmReIQOUbAH7maWV0RML1pavrUOj
-CC4fqWU6cMz8QRC2lQJf/HWh/M00f/PsQbIvNkoqtIw0Z9TGyb74QM2LT3PmcM2OS3PmYCngYrxE
-qUJyMSjNuSM2LxrNWeNgZwNnX2zk7Gzo7LljV8m2H5zglLlO4gzRBWWNbMtId4ZVa1bkh74ThAFe
-OrayDV7Li+MJj63W+npT3P6rIkThTOTA99DJyFP2ILyDJVbhR8DZc7xyesZVgfqBOz46pLVKQxb9
-DqnQFNI7SeHuAFp11+Kwf4QBX7RIIIFyw4cnCzLCViEcmQyHgTuKCbrm54MB7yexPITINhEa9VXW
-bIEmQl+N+v/5479m2HH76N/PQ6eHOesNMr1xfDSZSt0IDibJJKJDjViZ7kn4mJ2/EP6Oc1rPvf09
-0nx8h0KKzRwnEHr66ISG18RWKo1YQm00g/DEhBGOTdE5Zs8BsjHxBvkxIWrK06lm02zUTajJpJqs
-Vr2xsWk1W2lgGTVoQsty5bdF/S5GBsbvuhY6TUz/r3fJcozPjAQHJRaeLZyXQxd0ZoSSe4ThlBKx
-BUz+jP3wEPS43ml6OWBVuWJEr11opFUrRrAjELgDfQ/LYjC7fAo7BTo/C48CPFkxOhDnAV7Wp31O
-ADvzxWWhnxVvbx4ItPDI9YGInSPnFIUMzWaQHocPWKBGVd9M0JoSaNdqtFubbbuBlZhS/DQRLlBc
-YlJ/A+nnqCvXDAySyoM9smzoQmtyzzNbhYers4iPUM7B3ur3+ThBqPKX3r9ng9GYjjzIxQmcxiKp
-zAvF8lkhGIeGjhvE4h5WGtpEpcxdjnD//hkO47MsHop7Rt408ImI6XOxvBEns44Zmels9ku8xJ9p
-B6vKj2kyDF1kd4JNesecCCllacSNkVvWNpFTA6ds1prIJ9HOFr3VCpDowcpz8YCSmC9GSMPzXYcc
-ewM1xiKeoKadKHZPx5KMokKlNqnC8fsxD9wwMnENMlaZAag66YOUPk3F8pGlGsgtRA5xTErrhhag
-QzBu7fQTEPPiUFYXR6DqQtON2AXlDwarxjrUzKfIin721e7Pd798uLdvNlv19Xpz6/dbdfuP2K+f
-L8h4MaY3xpCR6JFXnanc3aOzRfj+w53H7N7W7Z17jD15srvNzvvc3dv6w63de/D9ZG9nid1/+OTB
-/qOHuw/296AK0u4BWzpTisNN21aBz/roXcRhzXqzZdY3zXrDbMBEbZjNdbNen1kRpjbq9SWaS9Ta
-MKIvanM/mgT9Yc9LYnMbhCSYHP2jfSCzRufXZzQ7bbdsuPaRfZB+3ldnuD2W643fD30PCG/nBfAg
-pGPVM+lHdVGrbtbXzPqGWbcv3kVfchHDjLYWgc+p80kZsldQ2EVpR3Ax8oIr6ZuxPHUL/4rylTYp
-qIL99G4rmZt6Iep0EqGYT084uZ0qZt0JNiSkQxYXF9ipuezEUzdiuRP5aPeH0xtvzoIk47lkSsvQ
-nVlh/wEwFFUNHTR95YFiDQQvNSXIwqVOy5AGGQu4cpZOXT41UlMFxMwD6kzNrREo7lH3R+h5Av09
-zigNbQQk01aStATgHGrtSDC63YH0Gh3EHFbMQKywIg6dB+oDLfr99CC7h1ca4tA/5hjAN4FG+qer
-GC8OudxEhmkLiTWSgKNi7q2KUJJJ4SokyT+ravzQc3wa/A65lCSCAvdD4Tw/nLID76Rz2hDjB++H
-HjxjGECUxQtyl+PjTYBDJBYpdrkZahiKToQ8I9bpuC53xZ1pkEqO+GmMy4yTVGP2zUTYFAGFTigu
-sD6JZGAQ6FOkmc4FGRBaJNLkSVsOxRaEPpNKSapvO2xnglt81r0QJlCA10zi4cH4xAHJrYNebmKk
-VXK10aFoMaaIGUPE1yFsZAIKSA5FkvG+BdEbW9mRr6AUSAjwPood5vT6Lq+mb/BCK3cPRG91WDV7
-gzaRaTrdRoHWQ7uBagUmrLq9c3t368HB3ccPH+zvPNhGs2Dy5eiIFZuM1ej6/Dgx0cS3VqtVBeXC
-7HD802+5mCIwpGl4Ym2miimKVkc9XP4nwazZideFoLymMNbgUcwrdBePm3ZiMh6ioZiQDSaKESqG
-29xk9Van0eo066sbmxh1AkWn2vj0KbTxyRfPO3SRnIQ08q5MtYKIJ/gCBvOzglA8ZFxxGaiLJ927
-OIorcytrvUtlGXe+gso0Jn8V1RWWmw9fo4nWlFc5fFThVQ4hVXi1w0hVvtVQttFX96Q3ztU6Ceim
-m1pLn1bJYK66yqpmguJd93gAjB0fQ3E5qfpcyNcUCJK76ooBGiLH7Clutjxny+SxQ+ADKxqwq0nE
-u/vA82Zj11itr7XeCjspCn5oBJurrY3GZREkKbh7Z3d7a3/rwyPY3rDfDkEhM394BNc22m+F4MHd
-rX0MDXlliNrrm4DoNtS1R3uicitUx3orwft06nIrOq6h2S/mrtTbhIMbqZ3iioxitgifIuVsXUjL
-L5+tOugindZmp95ebTfWZ7CL2yBOeSPPdyLZBWhiQctyOELzSbd2JriPiQ/ksKO+/8j4gI7g2nrz
-4+MDOoK23fr4+ICO4Hp74+PlAzqiGy373fmA20v1d+QB+fn/GPQceAatSojmHkZoR2DGXuhP4j+8
-b4AOhiF/ATj0Cm21BW62EVAI+Bun97kFFH0bMKY7+JFQToOwqEcKW5Jj3BLDvTHJwxqGUj2V8q2c
-PRUUC+BsqBE7tLkoNhk8jPUE/azu5U/G8j5cYfehllMRQRUBhXNKl2g2Oq31zlp7dZPG5J2Y4TS4
-j0woktitrdbr6x+lUJQhaK99lEJRimCjufFRCkUZgpuNj1ooShFtrqH0dnCA8/3gQEd2Oz08nuaV
-7CmqLl08Q37+1I1HgEMXdJfnxC2EDw1XHKKic764w3AfDzScE5OOcYI+PxOdIXSOjzxEQwej1cfD
-DjEmk1zxgfrkRP2hKXHqsL0nd+7s7O11kA+K+ByCa9OOCDGrqYaIXZbqiBAXm1wDBziOp1jO+BQ4
-r7xdt8voaPeY9ltxY4wZcoQN6Gsf7/AbNKCGGmE6UybP5sRoI0+E8xAY4Wk4uRSfda7i0Z7lqdjj
-peOQ0+mjD9otp7ORjJVD1vHY98SO0YgutuNx0Omq9lffBa7BGkZbfCdDrI2dRCE6ZcDQFifBTMwC
-aMGsrVjajkyGEW03Yn9pK4jum1HdZvVPkX1/xWnnCihWLLSqB8muYMwxyjCsHz0+dI49IKjcArXK
-0qVPLDIxBROlzV10gwDIcJ6uohfdmJRXy7IVgakpmB1YOI21y8NSIzYNrncpYDormw3sAkcX57fy
-GFp5WUBzm4h604VBnd1AqYIRrEhKWmazPugBC/n1RRu2dlEIM1p0Xrk56GfEPkLDFoeFvWPcTseZ
-1QexkK49IVc5wVmMHDPdN3JwVx5mrDwEp+MUdDykAmOSlNnjfoinChh+JrPcX80JdHS6S/MtZT54
-hKpxluy8VQQGdYQoDFABf2DCgm/xF2gg4M7nX9oJlTj/wbOGdAtvVTsTQ0lUngJFcrqPlKfYURgn
-6lgMt+tT8CT2OjJ4PF3sxPuXkQdsh1MP9DCKBPQbjD/6MAXOMcGDIinNz2VvgDesXXgaBqwQPauT
-yZJi5sCHISfxOZSts8OpHu87CFdyvJTV8RfQphFwuvzBVJg72st1ln6+hiMjRqImVylIQDxFWChB
-KqfsjjIGw0MKaLLjU7cByp6DqXg2QX7fMWJ3EpHZyRgNBNDEoy+P1bEucambnKPgtW8iR9W9yM+J
-R0Oqi355pRwzdhIPD8QIiHBGxQwKeIQXRycBkk/gUnuIdMVhm7BbkGdfp+jnIKiKAPLClW/mkUTJ
-/zEoTlQUEUlC32UizLnrgbqBuhKd/WBZWVHuvtkNgZ/y1yBIYzg55Fq7BxjGSaxJezAjJv0jjPAE
-FdP1FGDJ/eFq1tef6fM5kressNojXLRB16FlyJDcQ1o4yKUNaUeqOsb03HUyx2UFdYwOZ/DACH+T
-/cokksduAbWpaDERi/PP7QkdWLroqVX0pm7yJiQc1hJ6FUEYOHhwFK+KYyR1i0+wHIpmjfNMlddv
-Ca3iFCOfOursSZ5NqXvqdDOI3IU4o7jQPHRIQ2Z/4kgROJdmhidX7/SqvVarfjUJB7vWwoO31AOE
-aF8LzfISU/lhExvwZDZ5/UzAj8P+0al0ybxZa86CXNu0YhAc58PeI1dNsdKNiRduHaF5vxeuMumK
-+GGfOwFFt6JphqGMlNkNYB5NgAVnR3cxavMPx2ihBZXGYlKmpmNqmTRYrVJBQnskOry7uEwMXJ66
-6o24zky605/RpbokkTYmd7NlJWfuKojcCmNvc2PdJjsqrVrd/lBOgQUDDVSNhWJOvJIgLsEoY4yM
-ksjsMgzHsqW1in6p5/PPmfL04BY8PYj4HNIphTv9jhzZnHVJQvjOEFfWcC0EBh2dimB8sLB5+JBJ
-5cLzuaCXdPNHrAc4Q71Axf2gpbiHjukwOvwpNnUSKeeEY4yTTuwqE+uFwy9RLhLuPKQDxqJsoGJR
-jwg9IWiTj3VRrPKh/f+nvlWu0v9/vd2w1wv+/5uNtl36/79i//9iUUevWKDKiFUCFTSxlUC8L8kC
-1Uu+LaKpSoVUui8i9zt7IPWR35s0cqRgzV1jsWFgDD+YPfC7aVCEG8qV3SdiTF3dExnxOhCVpktF
-Q6e5ZseTEfoIM9ELBTIBuakiHCsgSOCZqbsiEdx9IH3AmKYIvtP9FYoICvLKFJTiNUKEggj86htm
-wnyuam4s0NHLck1E6qHbe1STkbkweaUygaS3bGBgJ7TqRemdnKSgEy9YQWfkX64ZAqwZj3kfPTIZ
-NZS+awb+JQgGsyxmAAysOFdnzZAb0mYMw2FkUNGVCmUX7m2ElFNjt1hdFK9OdUbal31ycGd+k/Vn
-NjZamdeVStEjE/kuFS5NnPiI1dfXNeJAf6ZTpCGuTcHvlqG8gXrxEZKWeKRfGOj6595tDHWGXyPn
-xe1T0CUItvQLKuDIO3UvpQMUScGaO1nk+CPhFV+5G1XtuSlDf6n6yZENSBiwpAE9AQDsYLud1TVN
-ThLPgnusXJR7zTvW7KjiYnRESwGQO2DmoyNyIapurD54jGCbKaA23lzVnOhILDqLAgjJtCIYcef5
-9Ved668wsl7aas1/ztOssAjp29psNRu26NM5DV1WY2PK3DLWcB6WT859JDri2qOEkCZLj0diZHXA
-11mj3myrEMbEYFLnqkXPqtL8XvOumkM7c7E6SEm6ynZ+sbtfybzmbGuKiOa6SSoiwoBbuE0jlUf4
-HM18ptaqyjfOZzJsp4nSC3oFHYYnwFUiAAEPyBfQbyi55kFIpglkAFJDtUv3CaoqQXgJzZKfpbPf
-RFuUACa7mYZOXUPQY9DvKInh3oh89j00f8SuZML5KGVobNTrOYj4hnYccN7hRWgxIEbKUjNeYCyi
-29GZnoeU1xh1dVZ6USWVoQ/YSJu51M0urS7Y4XQZuOB4KE95XkYHcpYWliQdQbm2TFOCnCopGBFC
-o6oF7Z43QbQigqwVvyjwnv0i6QDn8ZFxZCawOT/Xc7iR8uQUHOMVauih1M2bBP4Hdx5+1ZRVSJlT
-rAAkoCPgAnMXoJg5RmUhWzEfssg5YeYeA5JJBCmr/WKtQxWbLfanEtTTxJUyytjH8nnM3S+dxHr8
-5c4978NE/zpP/m+21pt2Mf5XA75K+b+M/zUn/lcECHyw6F+V+aG/VMAvnC4fZ7gv7JmtqD8EDt2n
-M2TlJqn44tyQS59g3LAyyFcZ5KsM8lUG+SqDfJVBvt5bkK93Dp8lROw9ThE8FAA98TwAfnhyn4/u
-o62WKp4llRG3yohbZcStMuJWGXGrjLhVRtwqI26VEbfKiFtlxK0y4lYZcetCEbfeNthTGenpe430
-NC8CygdwNa92CRrj6ky34BUVDYUOBebEQvlwrsM/QifUn7RL6ct70H4vTqhLR8+lo+fS0fNH7Oh5
-b0ec96KrOAe3ytA4W/eWChkouELtuqV+yigKbt6jLKedMCvzvJsPZXVGKIj3EJNoTliRqeAOchMz
-SU7T2EOoOlFghMrsOAt1az642SX26quNxlqzXg82rPnBkrI8Z2F7gYBJH1WwireJVXGBnnhdunK+
-qCtn3Yu7L4MgxifOGC+SPQgT3mF78CSu7Uus8AKYdBFoSF+c8vKHvCki7pxpchjuluBld7vN7jx6
-whzNAoOdkOdKcQFRXXhUFxLxOpC4NkTX25RvcAM9FMapFk28Qj8Lkv6TQbIB8WnK4oNiegpsciwF
-/Rljy4mAZzgynnZjnPUR3TRMIg9ei1uMh3QZVLg1xubr0eVurLItf+QITmrJO1qbN+ievLj8SNc2
-hUMS30nQ9D0mtWkSwO8EryXipUwPnUJ64oZ6PPESGkTkTwLihua6vniJdsR5kva22ChNe1y4asQb
-PPKeXXbNrlWzlwmouBTRqm2u1EjyR/tensB4xDMd/vvcS3owX8IotPbxMMTq+WEPJP0YxTzqiIOI
-y93ofKTjXWGPJwY5f15IAsSm5if7Q10Wu3aJ22LXLn5d7PXVXxgrL4rN/HwFpBKexNaJ+N79EDag
-Z9t/NuBVu3j/q2k3S/vP0v5znv2npNbv0wRUThx11Vdq6+Jy/RyLUGOGRahxEaPOT9EW88Nb86Vb
-AXuTHnT/tFGeSP+UjfJK47gPZBx3GYMxyWz2aKLfoVmas4ub+fo8BB4IftEWBVJg+eQLArFnA7Ev
-BuSy9nClNdePxZoL3dWwQzQ7mGPXNZrEUG8yiM3WYWnkVRp5lUZepZFXaeRVGnmVRl6lkVdp5FUa
-eZVGXqWR1w/MyEtt+13azkupSe/H0iuNOCA2CGmU7shZod0sRwut2NpyR+iDG4Qs0DWtrfEYvWlb
-j0MHkg+t+14/CuNwkFjqLGAP+Sm7z4OJJQ9sZNpkbO3pNdV6TlJNjczmbYSQNUMePd3kbMbLs83O
-vqJ5hVuKaXhTIQTKPWYR4g+oNk74uJba3xS3VvAw1JPYEj40cmKnUj1NbSWqF2KfcNp+x5A2UgTH
-OpzT+Lmt0+EU6raKyLwbdDKLoma8GxxpMrUov98dVlPCal4eVt4KysDriYk3Pm6Tl/swyD8OBpev
-QOw7pPRnvw392WfTX7rFWyTBdPdVyyn2VWdSoTIAUwDfDy1KJKwiVu867sLgSzXpnaEpkrTfB03a
-iijt90qVdp4q7XelyvI0/VNyu/rRfNI1v7iuX6H/13q7WTz/t+3S/9OVfH5GegzwnQoKkSy/YmpJ
-il1VKp0O5mBi4RI56Kc37qLQk74nIUW8p5/o9LNbkGFUZuT6J84p5T4Uv+MuCicqw3ZAZ0bMDWIx
-rxtdIXHkU5sitSmxtGdhaXflkpjmmYWp3S0scSr3LFQJJL5QmTR07QxfW0fYzjC2Fcp30W5LyglM
-Gv4zvD1BXG03cPmLCu5tWaA3J+ERD+KubW4YbGnJQ065XAXk46FgtQM0hvXGuEdzgins61fkbh64
-J7OOmQVLEQXFIR+RXCwR6JfWyGUM2Nfw0ZOMr5+2nxvVFeC2FEk7rYwcdyAmS0u/gv+Pipg2EU//
-+8dz130BaPrY3zsvxhRbQfD/VJ8TpECJZHaxtCd+4/ZX59f11cbSzLa5om00oSg8/XHoI0a4d4Sw
-c9g9++lSVsPSs1sSU2F2LHw0ip3YOvuc6YkIFOuSqfwFhmmg3SpZDTZMyqg0dXIyalzBUjfZkjbR
-l5jAixlhQKv+YZiEHS7ipcNCT4/SZLwi0ysnIzR68fpp9A0KdzQWb90unf1iaCUmUgQSy0tqEi6t
-rMJDOtuWVgDpJ+SpinAGwUC4BZaLOBmWZrKEISeeIeLwHeFGUCSiOEBJ2WACpIxqZIxtjGZ3GFBA
-kt6pstlh0ra2dvFGQe+pua+3CRqhzNAzZGVGihARqO3rMHjr6tQvqO4yAFIeKYJvhZHLo+WljJ8u
-rWYPTWyKGvEcOdlnkpP91uQ0zRCgKjyDhv9xo4wt6fN3iaWdbi9ZGh3ZS/MhReEE2mB0OlbdmAKX
-cvIzAGQ9OFVc4/PvCqA5DSDHvopF1R2Ty5WSJFJxOXCTemWMFtDZkOdSSx+pP+SP0L/U9UMLmeaB
-O+yPD1J6iT+0/A/ifqsg/7fttVL+v5KPM0kw5mLFIy7hYxQm4BtKyKpU6H3+KqrMm08U5ZBySobx
-w5j/sGodiFX2XXnBefO/XS/6f17HkDDl/P805//c10p4TJ33K+FOKeQqXUpzTBoup+lKlFbatkof
-R9ycjIVCVGe3ZMwM0K+QrpGmbbptW7xk7/T7fJwcRE6lnP/6/Kep/x6FgHPXf7u4/q/ZzXL9/wHO
-f4RWygefxPx/P0v/heb/Wr0Y/81urLfK+f/pzf856zudCxQXd7ziNbWy055/KUB8v/P/PU79C83/
-ZrN4/3et2Szn/492/per8scx/9+XGnDu/LfbU/r/eqOc/+X6XyoQVz//7e9h/789vf9frv+f3vwv
-5+cPYv5ftfzfaq9Pyf+tcv5/ivO/1M8/7fkPoxX6x+Sb6P3Vce763y6e/7XqrXL//0o+5CVWGNlt
-1OhfRUtqwuB02ht2XfzpbMBHf9+o0b9cEbtud9rr9br402nAp5x+n9b8P+gH75MFnDv/W0X5v7VW
-Xyvn/xXP/0Zjs9aU/+VmdLve7LQ5TuZccrNVs/FfIW+902rSxC9n/SfwkR5n7yh/v1ZB+cfA0x94
-/rfX6lP6P4aEL+f/FXwWhJNp6RJ7gd259/DJ9sHu/S86bB89O+P9cnLq00e3zty1RqErXA/0Tuky
-HVGO9NzVm3i+y1A2R+cXAE3dDZRumE0RmiSM2IOQylVcJ3HicBL1+QFemeiwp+rVKvwIOHueB5O6
-TDutiOsTQKqDsAOKgvQodiDcv8Ud0h1McrjNY4DrtTbQAczItdvPpV6BNxhjZ8A7mp7hjZzoVHhy
-7liW8JWmO6cTrpnTAjHvTyIvmVliT76bLqmh5UQjuw14RSPu09dw8O7omejqK357JGX5XM8PwzhB
-Rl9RPzpMxXbJZ6SLG963ysEEPEBWHhw82as92b9rbuRzo9ulb2GgK+oH0J2MmVIYeeXMvoJ/aHxN
-JvDAV9RYdMdyQC7u3Q50H168pfaju9oOI0e3PfR0W+kPZS54z1+MvYhn+VPwMypgqQP9DpORZmR6
-cjqGjEOCrqMtBSv0IkjKKHuM1xAituUeYySBmI/ICe7QSaQ7+KFzLNxpHfEo4L4Gim6c906lD90a
-3bQd8IgHfZ65Hof6xr4T1NBlD0Bxw35c80KLB5bvoAdClcE8dUa+tTBOIxqYMC1Nx/dNcU3YxAbF
-KrA7dod0id5hTew0dIWONw5ER+X1bkWwuJS0O8JRYZZi51KEim5GTid1aIiIRsrJXFyR/vZpvMWc
-7ye+uvZAbr5OMIpBLYbB50khm7x2ouUSd32K0Bw+CgMz4uhcg94Jf4hm1K+5FCNB3lPBV0d4o9jc
-ZIvL45iZfKA8jFTJ23qMVIZhBigCBHkSWayzz35tYR6Laa43GfpwRB8YVfRbAv9WRM2DExFzgMkw
-BgJX6VwythYWgwiJ4mXEyfHRa9ZlVQP+efT3pjXvvSPfKxeUAeeuzKP/Jslfr9OAOp8poIIqh9CG
-GAGbjZvWWe8OjQvWBYSjfC+rR3lBG6/NCBfMyBCbPScQi5IffRt/i5QnnVEeeyPpF+40w17GdOLC
-ZxDwJBhEegxCLUH1CIDA/2HQEy8oQJku5TzDJNwmo7gJ3eZ8KKNj1Q00+ay1upktiDWcivn3zboJ
-P0H0oneC1YlX0DNj/zRHEtbXz55u8wG5hAmDZ88tR9AP3Tvq0pa8xEx1YPqjMNYyngY2iQeuLGtl
-j2LCuGl/pfB+hT41U1j63EnHTJtAVJZa7qYgmKQIyoCRTMzRkfLtFwLrRsfZmEx/UCgVWMdD84if
-HvKAmVuFOS0BYh4xpaWbR6qdel/8RWCAyOamOXCO+EGaRmWScNIfThURw5bevPpByf/n3QB4C4Xg
-PPm/Xdz/b9abjfL8v5T/S/m/lP9/IPL/hxGkszamZ22C2PMxBBVF0RXoOKMnXN86KqpHmgoYeiCO
-F8/gGAMJ2feCoxwi2d6fBreACrq9WGXSz8XzUsQvRfxSxC9F/FLE/3jl//ch9V9Y/l9fb60V7/80
-18r4X6X8X8r/pfz/w9n/dylAjZGTog2aDdyBFUgI5+j+Er1UjUawHsMsw9c4zQzxellayK0YDDJM
-0OOY8mIll1KasOEgFSaySKgqhTxiwrD0JyiGo9cozEK1pPZ3MUKOKEIwwNp9JF3nr6KX/0A590xr
-doIqHl/AzyCMRhiMpEZRAOMxuo1yZjfck17Ns7hFqq0wwSeOiqULdMkPAdNIeHyWfqeWx5Oe7/VF
-mrIyxCg/IkYEzpRjR3mJVq3C+NVZA2G4Q8wpACkY6L2dwi5tActyYhoPYHh0ziLfYA0YmJZHK6vQ
-TAqAC2Ii+Ss9CbErHBH8lvqIOkTHPQsMuMD20N6SkS8u9A+G4Z49+K3cmlJEXJB8eAQgZHwcz8cg
-VzJY7bETeeEklg7xX8A0O/aiMBhR7CeZJ4tMGK+yE46O9vCcCR1SqSExRABen8FwjWLphxVleBmd
-MUMckkBlm1C8GZ2lA9HF7+dESmqjpqD396I3z9OSyUe3Nxb+Hd9KR6brKu+sICv9eJ56nMWpNjIt
-2Mjc1i2wHaEDoxysJz8mZVfJ9BSvmJzladkY5kB6Qz1ghFIfja0jqZe/SKQXXCz9c+QcmB5G3iGG
-pc6DikNxkIkWxV6PI7mI3P3+ZJxOaKNeo3+dZtMgv5bG007nOT2hi7zj0IMkjqtRh91GP3IYLFTE
-GRliXBr8EuEUOshTadaqECVAxsC+a4YIqh0rBYHah6FfULHCBwwvmsbbBFjIqeV0KfbhltLTXYEF
-MinQ32vaqMiTWjVhZKXZDHDiI7GuUkTobyYYCA5mutVotTc3NtrWMDzBaDRS2TDHwPkBSVOANSfj
-w8hxuTlCLnnItYhvcTjiRCXQK3ocU5Di0vUHVWZEeYRRmjBSCQ88GXYVe4qIhGJCq9VBW0bykLAD
-lcKVKpfoeFpEjiOljUI2BGLkqctAc6stG/TTTIjnQ8Wu5xwGIMbFMooeSIAifuDJ8LRAUWlt3F3J
-OtQHVdR3LAqmfsxja625vi7CEqbqoD6EMhytxq/0tVKGpMXmqR0nyDHmwLexP9O4GwMvAm6cxnmv
-lbtW5a5VuWtV7lp92rtWZ+//zLgN+iHOf217+vy33P8p93/K/Z9y/6c8//1E9djS4rMUrEvBuhSs
-y+PgT/f89/1YgJ4n/9uNelH+XyvPf0v5v5T/S/m/lP9ny//nGIDmVILV92EOegEV4aoMSnV70lTh
-KA1MS42i1ChKjaLUKN5Z/rev1v6z3W5O23+2S/8vpfxfyv+l/F/K/+Vtr1IYL4XxUhgvhfFye/+9
-fx5z90sn+V79v7XaDXvK/3ujXcr/n7j8v5Da61IdNMWmLwE0m7XGgWNdWhP44GKm5AYHmKJkL2A9
-B+MTYKJDKRZ9ArKouoajaWDY5yDvxJMxCfpKImVNeXFIu0+kbqvQxRhxEQkvJkWIl8HckMd44UVC
-YoYsbIKkBwQRGbXLUUESjr1+rLzRSqqsDZORv6DSQKgdTxLQUHyvP6UEalI2yL8pouxpFTIKaFWi
-o33tspPWZlRNp/tpBDwCr8EYskTbWMaMuMe+gpeKVLqdptsrtQ/pOu2iMjXProUU3sTQ0+zInYzG
-c8Tw7J3S96gYCGfqOVP/MNcAJZQ+2v2bPltrNO8zKz5xxiRIUYb+EDgHs+v14ovRET4XU/EJKLKQ
-Sg7gq1kiyG/AGah8fMLqrF5lt25JUQb4ei8nVtkeewb/fkqUin+6hhTIDeRZCYiCftdI+mPDuqXk
-IZiNJ9Ay10KeEVvisljthRThFOT1C0GeuBeH7AaDVFwGBV2TmfmY+6jXcCfmF5Sbz9CKRIcC20HM
-79052Lp3r2vcERzUoM78tVVDPnUA7cDaBETi0zNfoTTXzIl6i8s43VGVZKYU1kQmkHBRulgpBb+P
-Sf67ev9frTW7UbT/qK+X9h+l/FfKf6X8V8p/77IHrDArbvB+wI3c+ULn1DpeyqOlPPqRyqM/FhFz
-tvx3pef/a6216fjvrfL8v5T/SvmvlP9+1PLfpW78Kexytrrvxf3MHPcyeyi06X4zSEjL5YBVX8ln
-ypkKCWUokd0WghK6d4nCY3RKcjoZMRdooybcZZGbFjyrTx2vpFJKTXODghKIZhhEGM13jfKYD6Dt
-Q6gH/awoR0mpTKKw5sEhsKEhA84nLSYwm+8EhxPkdFiHbIrAn/ik1hTjLjktwaSYAmoig1pVsMjB
-U8iUYIO8VDoWQUdZKGyJI1cQmYw5bpV8tN4ZOEENad8S8E30B4UjgYPG2J2hoCn25rd/9+Z3//7N
-b//pze/+9s3v/vm7P/1fb37zv9/87u/f/PYf4fHN7/7uX//m77/73/+FWvV//+Ifvvur3333P//D
-v/zlP7z54z8XMtibP/6Pb37z5yLXm9/85Zvf/vmb3/z1m9/8Cf34h3/5r3/83Z/87Xf/7k/lq9/+
-GVWffhTKXmI6KGOFI4G9JRy7oO8bFORlG7Iuwhd9c5IMzA1zaae1tNFY2mqpH/bSztrSxvrS7S36
-sbW0eVu+2lyjH82ljTsq5a6V75Dv/t3f/L/f/U2hE9789i/u/Ns//+mb3/7Vm9/9D+yp3/7dv/7Z
-P/7r3/63f/vn//DmN3/35jf/GVr23X//p+/+059mvpXU0ANxIDsvOMRpXrn7mVL7KrWvUvsqN/jf
-j/53Jf5fWnjZs9z/L/W/Uv8r9b9S//ue9b8PYW1Sip6l6FmKnp+o/PfB/X+07PZaUf5rt8v4z6X8
-V8p/pfxXyn/v0ePHTBHxHWxE3pcnjlJ0LEXHUnT8PkTHWfLfFft/aK21SvuPUv4r5b9S/ivlv9La
-t5TcSsmtlNzKT/kpP+Wn/JSf8lN+yk/5KT/lp/yUn/JTfspP+Sk/5af8lJ/yU37KT/kpP+Wn/JSf
-y3z+PxZTAWAA4AEA
-INSTALLNET_ALPINE_PAYLOAD
-    ); then
-        echo 'Unable to unpack the embedded Alpine second stage.' >&2
-        return 1
-    fi
-}
-
 function alpineInstallOrDdAdditionalFiles() {
 	AlpineInitFile="$1"
 	AlpineDnsFile="$2"
@@ -3889,78 +3157,1059 @@ function alpineInstallOrDdAdditionalFiles() {
 	fi
 }
 
-# $1 is the original URL. The downloader must use it again after boot.
+# Check the final HTTP response and real compression header, not a URL suffix.
 function verifyUrlValidationOfDdImages() {
-	local url="$1" authority probe status path candidate
-	case "$url" in
-		http://*|https://*) ;;
-		*) printf '\n[Error] DD image URL must use HTTP or HTTPS.\n' >&2; exit 1 ;;
+	local url=$1 headers magic status format
+	[[ $url =~ ^https?://[^/[:space:]]+ && ! $url =~ [[:space:][:cntrl:]] ]] || die 'Invalid HTTP(S) image URL.'
+	headers=$(mktemp) || die 'Cannot create response header file.'
+	# A server ignoring Range may close curl's output early; only read six bytes.
+	magic=$(curl -fgsSL --proto '=http,https' --proto-redir '=http,https' --max-redirs 6 \
+		--connect-timeout 10 --max-time 30 -D "$headers" --range 0-5 -- "$url" 2>/dev/null |
+		head -c 6 | od -An -tx1 | tr -d '[:space:]')
+	status=$(tr -d '\r' <"$headers" | awk '/^HTTP\// {code=$2} END {print code}')
+	rm -f -- "$headers"
+	[[ $status == 200 || $status == 206 ]] || die "Image request failed (HTTP ${status:-unavailable})."
+	case $magic in
+		fd377a585a00) format=xz; DEC_CMD=xzcat ;;
+		1f8b08??????) format=gz; DEC_CMD=gunzip ;;
+		*) die 'Not a supported gzip/xz image, or incomplete header.' ;;
 	esac
-	authority=${url#*://}
-	authority=${authority%%[/?#]*}
-	if [[ -z "$authority" || "$url" == *[[:space:][:cntrl:]]* || "$url" == *\\* ]]; then
-		printf '\n[Error] Invalid DD image URL. Encode spaces and other unsafe characters.\n' >&2
-		exit 1
-	fi
-	# Send GET for signed or GET-only URLs, but receive only response headers.
-	if ! probe=$(curl -q --silent --show-error --fail --location --max-redirs 10 \
-		--proto '=http,https' --proto-redir '=http,https' --globoff \
-		--head --request GET --connect-timeout 10 --max-time 30 \
-		--output /dev/null --write-out '%{http_code} %{url_effective}' -- "$url"); then
-		printf '\n[Error] DD image URL or its redirects could not be reached.\n' >&2
-		exit 1
-	fi
-	status=${probe%% *}
-	case "$status" in
-		204|205|206) printf '\n[Error] DD image URL did not return the complete image (HTTP %s).\n' "$status" >&2; exit 1 ;;
-		2[0-9][0-9]) ;;
-		*) printf '\n[Error] DD image URL returned HTTP %s.\n' "$status" >&2; exit 1 ;;
-	esac
-	DDURL="$url"
-	DD_EFFECTIVE_URL=${probe#* }
-	DEC_CMD=''
-	for candidate in "$DDURL" "$DD_EFFECTIVE_URL"; do
-		path=${candidate%%[?#]*}
-		path=${path#*://}
-		case "$path" in
-			*/*.[gG][zZ]) DEC_CMD='gunzip -dc' ;;
-			*/*.[xX][zZ]) DEC_CMD='xzcat' ;;
-			*/*.[rR][aA][wW]|*/*.[iI][mM][gG]|*/*.[dD][dD]) DEC_CMD='cat' ;;
-		esac
-		[[ -n "$DEC_CMD" ]] && break
-		# Preserve -filetype as a fallback for an opaque original URL.
-		case "$setFileType" in
-			gz) DEC_CMD='gunzip -dc'; break ;;
-			xz) DEC_CMD='xzcat'; break ;;
-			raw) DEC_CMD='cat'; break ;;
-		esac
-	done
-	if [[ -z "$DEC_CMD" ]]; then
-		printf '\n[Error] Unknown DD image format. Use -filetype gz, xz, or raw.\n' >&2
-		exit 1
-	fi
+	[[ -z $setFileType || $setFileType == "$format" ]] || die 'Image header does not match -filetype.'
+	DDURL=$url
 }
 
-validateStorageIntent "${Relese:-Debian}" || exit 1
-if [[ "$checkDisksOnly" == 1 ]]; then
-    linux_relese=${Relese:-Debian}
-    linux_relese=${linux_relese,,}
-    checkEfi /sys/firmware/efi
-    prepareStorage || exit 1
-    printf 'Firmware: %s\n' "$([[ "$EfiSupport" == enabled ]] && echo UEFI || echo BIOS)"
-    if [[ "$setNetbootXyz" == 1 ]]; then
-        echo 'netboot.xyz has no preset disk target.'
-    elif [[ -n "$setRaid" ]]; then
-        printf 'RAID %s will repartition these disks: %s\n' "$setRaid" "$AllDisks"
-        printf 'Layout: %s, /boot on RAID 1, / on RAID %s\n' "$diskLabel" "$setRaid"
-        [[ "$EfiSupport" != enabled ]] || echo 'UEFI uses a separate EFI System Partition.'
-    elif [[ "$setDisk" == all && "$linux_relese" != debian && "$linux_relese" != kali ]]; then
-        printf 'Disks selected for partitioning: %s\n' "$AllDisks"
+function preparePassword() {
+	generatedPassword=0
+	if [[ -z $tmpWORD ]]; then
+		tmpWORD=$(openssl rand -hex 16) || die 'Cannot generate password.'
+		[[ ${#tmpWORD} == 32 ]] || die 'Empty generated password.'
+		generatedPassword=1
+	fi
+	[[ $tmpWORD != *$'\n'* && $tmpWORD != *$'\r'* && ${#tmpWORD} -le 256 ]] || die 'Invalid password length or line break.'
+	myPASSWORD=$(printf '%s\n' "$tmpWORD" | openssl passwd -6 -stdin) || die 'OpenSSL with SHA-512 crypt support is required.'
+	[[ $myPASSWORD =~ ^\$6\$[a-zA-Z0-9./]+\$[a-zA-Z0-9./]{86}$ ]] || die 'Password hashing failed.'
+}
+
+function saveTarget() {
+	local field sys="/sys/class/block/${IncDisk##*/}" dir="${bootWork}/boot/root"
+	mkdir -p "$dir" || return 1
+	printf '%s\n' "$((diskCapacity / 512))" >"$dir/installnet.sectors" || return 1
+	for field in wwid serial device/serial; do
+		if [[ -r $sys/$field ]] && [[ -n $(cat "$sys/$field") ]]; then
+			cat "$sys/$field" >"$dir/installnet.id" || return 1
+			printf '%s\n' "$field" >"$dir/installnet.field"
+			return $?
+		fi
+	done
+	((disksNum <= 1)) || die 'Cannot verify selected disk after reboot: no WWID or serial on a multi-disk host.'
+	printf '%s\n' none >"$dir/installnet.field"
+}
+
+function writeDebianDD() {
+	saveTarget || return 1
+	local ca
+	for ca in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/cert.pem; do
+		[[ -s $ca ]] || continue
+		cp -L "$ca" "${bootWork}/boot/root/installnet-ca.pem" || return 1
+		break
+	done
+	[[ $DDURL != https://* || -s "${bootWork}/boot/root/installnet-ca.pem" ]] || return 1
+	printf '%s\n' "$IncDisk" "$DEC_CMD" "$DDURL" >"${bootWork}/boot/root/installnet.dd" || return 1
+	chmod 600 "${bootWork}/boot/root/installnet.dd" || return 1
+	cat >"${bootWork}/boot/installnet-dd" <<'INSTALLNET_DEBIAN_DD'
+#!/bin/sh
+verify_target() {
+    [ -b "$IncDisk" ] || return 1
+    dev=/sys/class/block/${IncDisk##*/}
+    [ ! -e "$dev/partition" ] && [ "$(cat "$dev/ro")" = 0 ] || return 1
+    sectors=$(cat /root/installnet.sectors) || return 1
+    [ -n "$sectors" ] && [ "$(cat "$dev/size")" = "$sectors" ] || return 1
+    field=$(cat /root/installnet.field) || return 1
+    case "$field" in
+        none) return 0 ;;
+        wwid|serial|device/serial) [ -s /root/installnet.id ] && [ "$(cat "$dev/$field")" = "$(cat /root/installnet.id)" ] ;;
+        *) return 1 ;;
+    esac
+}
+stream_image() {
+    case "$DEC_CMD" in
+        xzcat) set -- xzcat ;;
+        gunzip) set -- gunzip -dc ;;
+        *) return 1 ;;
+    esac
+    [ -n "$DDURL" ] && command -v "$1" >/dev/null && command -v wget >/dev/null || return 1
+    # Capture failures even on an installer shell with no pipefail support.
+    # Re-starting wget mid-stream can duplicate bytes, so use one attempt.
+    marks=$(mktemp -d /tmp/installnet.XXXXXX) || return 1
+    (if [ -s /root/installnet-ca.pem ]; then
+        wget --ca-certificate=/root/installnet-ca.pem -T 30 -t 1 -O - "$DDURL"
     else
-        printf 'Disk selected for partitioning: %s\n' "$IncDisk"
-    fi
-    exit 0
+        wget -T 30 -t 1 -O - "$DDURL"
+    fi && : >"$marks/fetched") |
+        ("$@" && : >"$marks/decoded") |
+        dd of="$IncDisk" bs=64k || return 1
+    [ -f "$marks/fetched" ] && [ -f "$marks/decoded" ] && sync
+}
+{ IFS= read -r IncDisk && IFS= read -r DEC_CMD && IFS= read -r DDURL; } </root/installnet.dd || exit 1
+list-devices disk | grep -Fxq "$IncDisk" || exit 1
+verify_target && stream_image || exit 1
+# Keep arbitrary Linux images independent of Windows post-processing.
+for part in $(list-devices partition); do
+    case "$IncDisk" in *[0-9]) prefix=${IncDisk}p ;; *) prefix=$IncDisk ;; esac
+    case "$part" in "$prefix"[0-9]*) ;; *) continue ;; esac
+    ntfs-3g "$part" /mnt 2>/dev/null || continue
+    for startup in /mnt/ProgramData/Microsoft/Windows/'Start Menu'/Programs/[Ss]tart*; do
+        [ -d "$startup" ] || continue
+        cp /net.bat "$startup/net.bat" || exit 1
+    done
+    umount /mnt || exit 1
+done
+sync && /sbin/reboot
+INSTALLNET_DEBIAN_DD
+}
+
+function writeLocalStage() {
+	case "$1" in
+	alpineConf.start) cat <<'INSTALLNET_ALPINE_STAGE'
+#!/bin/ash
+#
+# Alpine Linux use "ash" as the default shell.
+
+exec >/dev/console 2>&1
+fail() { echo "[InstallNET] $*; stopped, DO NOT reboot." >&2; exit 1; }
+verify_target() {
+    [ -b "$IncDisk" ] || return 1
+    dev=/sys/class/block/${IncDisk##*/}
+    [ ! -e "$dev/partition" ] && [ "$(cat "$dev/ro")" = 0 ] || return 1
+    sectors=$(cat /root/installnet.sectors) || return 1
+    [ -n "$sectors" ] && [ "$(cat "$dev/size")" = "$sectors" ] || return 1
+    field=$(cat /root/installnet.field) || return 1
+    case "$field" in
+        none) return 0 ;;
+        wwid|serial|device/serial) [ -s /root/installnet.id ] && [ "$(cat "$dev/$field")" = "$(cat /root/installnet.id)" ] ;;
+        *) return 1 ;;
+    esac
+}
+
+insertIntoFile() {
+	file=$1
+	location=$2
+	regexToFind=$3
+
+	lineNum=$(grep -E -n "$regexToFind" "$file" | cut -d: -f1)
+	if [[ "$location" == "before" ]]; then
+		lineNum=$((lineNum - 1))
+	elif [[ "$location" != "after" ]]; then
+		return 1
+	fi
+
+	sed -i "${lineNum}r /dev/stdin" "$file"
+}
+
+# Delete the initial script itself to prevent to be executed in the new system.
+rm -f /etc/local.d/alpineConf.start
+rm -f /etc/runlevels/default/local
+
+# Install necessary components.
+apk update
+apk add bash coreutils grep sed || fail "Cannot install initial tools"
+
+# Get Alpine Linux configurations.
+confFile="/root/alpine.config"
+
+# Read configs from initial file.
+IncDisk=$(grep "IncDisk" $confFile | awk '{print $2}')
+LinuxMirror=$(grep "LinuxMirror" $confFile | awk '{print $2}')
+alpineVer=$(grep "alpineVer" $confFile | awk '{print $2}')
+TimeZone=$(grep "TimeZone" $confFile | awk '{print $2}')
+passwordHash=$(awk '$1=="passwordHash" {print $2; exit}' "$confFile")
+case "$passwordHash" in '$6$'*) ;; *) fail 'Missing SHA-512 password hash' ;; esac
+sshPORT=$(grep "sshPORT" $confFile | awk '{print $2}')
+AlpineTestRepository=$(grep "AlpineTestRepository" $confFile | awk '{print $2}')
+networkAdapter=$(grep "networkAdapter" $confFile | awk '{print $2}')
+IPv4=$(grep "IPv4" $confFile | awk '{print $2}')
+MASK=$(grep "MASK" $confFile | awk '{print $2}')
+actualIp4Subnet=$(grep "actualIp4Subnet" $confFile | awk '{print $2}')
+GATE=$(grep "GATE" $confFile | awk '{print $2}')
+iAddrNum=$(grep "iAddrNum" $confFile | awk '{print $2}')
+writeIpsCmd=$(grep "writeIpsCmd" $confFile | sed -e 's/writeIpsCmd  //g')
+ip6Addr=$(grep "ip6Addr" $confFile | awk '{print $2}')
+ip6Mask=$(grep "ip6Mask" $confFile | awk '{print $2}')
+actualIp6Prefix=$(grep "actualIp6Prefix" $confFile | awk '{print $2}')
+ip6Gate=$(grep "ip6Gate" $confFile | awk '{print $2}')
+i6AddrNum=$(grep "i6AddrNum" $confFile | awk '{print $2}')
+writeIp6sCmd=$(grep "writeIp6sCmd" $confFile | sed -e 's/writeIp6sCmd  //g')
+HostName=$(grep "HostName" $confFile | awk '{print $2}')
+virtualizationStatus=$(grep "virtualizationStatus" $confFile | awk '{print $2}')
+serialConsolePropertiesForGrub=$(grep "serialConsolePropertiesForGrub" $confFile | sed -e 's/serialConsolePropertiesForGrub  //g')
+setFail2banStatus=$(grep "setFail2banStatus" $confFile | awk '{print $2}')
+setMotd=$(grep "setMotd" $confFile | awk '{print $2}')
+lowMemMode=$(grep "lowMemMode" $confFile | awk '{print $2}')
+
+if [[ "$lowMemMode" == "1" ]]; then
+	# Preloading necessary modprobes and then delete modloop to squeeze out more memory.
+	preLoadedModulesList="crc32c ext4 ipv6 nls_cp437 nls_utf8 vfat"
+	for moduleItems in $preLoadedModulesList; do
+		modprobe "$moduleItems"
+	done
+	rc-service modloop stop
+	rm -f /lib/modloop-lts /lib/modloop-virt
+	# Backup component of "set disk" of Alpine.
+	[[ -e /sbin/setup-disk.orig ]] && cp -f /sbin/setup-disk.orig /sbin/setup-disk || cp -f /sbin/setup-disk /sbin/setup-disk.orig
+	# Allocate 1GB swap when rebooting.
+	insertIntoFile /sbin/setup-disk after 'mount -t \$ROOTFS \$root_dev "\$SYSROOT"' <<EOF
+		fallocate -l 1G /mnt/swapspace
+		chmod 0600 /mnt/swapspace
+		mkswap /mnt/swapspace
+		swapon /mnt/swapspace
+		rc-update add swap boot
+EOF
+	# To making swap valid permanently.
+	insertIntoFile /sbin/setup-disk after 'install_mounted_root "\$SYSROOT" "\$disks"' <<EOF
+		echo "/swapspace swap swap defaults 0 0" >>/mnt/etc/fstab
+EOF
 fi
+
+# Reset configurations of repositories
+true >/etc/apk/repositories
+setup-apkrepos $LinuxMirror/$alpineVer/main
+setup-apkcache /var/cache/apk
+
+# Add community mirror
+sed -i '$a\'$LinuxMirror'/'$alpineVer'/community' /etc/apk/repositories
+# Add edge testing to the repositories
+# sed -i '$a\'$LinuxMirror'/edge/testing' /etc/apk/repositories
+
+# Synchronize time from hardware
+hwclock -s || true
+
+# Install and enable ssh
+printf 'root:%s\n' "$passwordHash" | chpasswd -e || fail 'Cannot set root password'
+printf '\nyes' | setup-sshd
+sed -ri 's/^#?Port.*/Port '${sshPORT}'/g' /etc/ssh/sshd_config
+
+# Network configurations.
+# https://wiki.alpinelinux.org/wiki/Configure_Networking
+#
+# Config dhcpcd
+apk add dhcpcd
+sed -i '/^slaac private/s/^/#/' /etc/dhcpcd.conf
+sed -i '/^#slaac hwaddr/s/^#//' /etc/dhcpcd.conf
+# Setup adapter.
+setup-interfaces -a
+# Generate network file of "/etc/network/interfaces"
+rc-update add networking boot
+# Delete network file and replace it by us.
+rm -rf /etc/network/interfaces
+mv /etc/network/tmp_interfaces /etc/network/interfaces
+# Static network configurating
+sed -ri 's/networkAdapter/'${networkAdapter}'/g' /etc/network/interfaces
+sed -ri 's/IPv4/'${IPv4}'/g' /etc/network/interfaces
+sed -ri 's/MASK/'${MASK}'/g' /etc/network/interfaces
+sed -ri 's/netmask '${MASK}'/netmask '${actualIp4Subnet}'/g' /etc/network/interfaces
+sed -ri 's/GATE/'${GATE}'/g' /etc/network/interfaces
+if [[ "$iAddrNum" -ge "2" ]]; then
+	echo -e "${writeIpsCmd}" >>/etc/network/interfaces
+fi
+sed -ri 's/ip6Addr/'${ip6Addr}'/g' /etc/network/interfaces
+sed -ri 's/ip6Mask/'${ip6Mask}'/g' /etc/network/interfaces
+sed -ri 's/netmask '${ip6Mask}'/netmask '${actualIp6Prefix}'/g' /etc/network/interfaces
+sed -ri 's/ip6Gate/'${ip6Gate}'/g' /etc/network/interfaces
+if [[ "$i6AddrNum" -ge "2" ]]; then
+	echo -e "${writeIp6sCmd}" >>/etc/network/interfaces
+fi
+# Restoring access permission.
+chmod a+x /etc/network/interfaces
+# Enable IPv6
+modprobe ipv6
+# Rebuild hosts
+rm -rf /etc/hosts
+# Add special IPv4 addresses
+echo "127.0.0.1       $HostName localhost.localdomain" >>/etc/hosts
+# Add special IPv6 addresses
+echo "::1             $HostName localhost.localdomain ipv6-localhost ipv6-loopback" >>/etc/hosts
+echo "fe00::0         ipv6-localnet" >>/etc/hosts
+echo "ff00::0         ipv6-mcastprefix" >>/etc/hosts
+echo "ff02::1         ipv6-allnodes" >>/etc/hosts
+echo "ff02::2         ipv6-allrouters" >>/etc/hosts
+echo "ff02::3         ipv6-allhosts" >>/etc/hosts
+# Hostname
+rm -rf /etc/hostname
+echo "$HostName" >/etc/hostname
+hostname -F /etc/hostname
+
+# Localization
+setup-keymap us us
+setup-timezone -i ${TimeZone}
+setup-ntp chrony || true
+
+# In arm netboot initramfs init,
+# if rtc hardware is detected, add hwclock for system, otherwise add swclock,
+# this settings will be copied to the new system,
+# but the new system boot from initramfs chroot can detect rtc hardwa1 correctly,
+# so we use hwclock manually to fix it.
+rc-update del swclock boot || true
+rc-update add hwclock boot
+
+# Setting Alpine Linux by "setup-alpine" will enable the following services
+# https://github.com/alpinelinux/alpine-conf/blob/c5131e9a038b09881d3d44fb35e86851e406c756/setup-alpine.in#L189
+# acpid | default
+# crond | default
+# seedrng | boot
+[[ -e /dev/input/event0 ]] && rc-update add acpid
+rc-update add crond
+rc-update add seedrng boot
+
+# Replace "ash" to "bash" as the default shell of the Alpine Linux.
+sed -ri 's/ash/bash/g' /etc/passwd
+
+# Insall more components.
+if [[ "$setFail2banStatus" == "1" && "$lowMemMode" != "1" ]]; then
+	apk update
+	apk add bind-tools curl e2fsprogs fail2ban grub lsblk lsof net-tools util-linux vim wget
+	# Config fail2ban
+	sed -i '/^\[Definition\]/a allowipv6 = auto' /etc/fail2ban/fail2ban.conf
+	rc-update add fail2ban
+	/etc/init.d/fail2ban start
+elif [[ "$lowMemMode" == "1" ]]; then
+	echo ""
+else
+	apk update
+	apk add bind-tools curl e2fsprogs grub lsblk lsof net-tools util-linux vim wget
+fi
+
+# Make a blank motd to avoid Alpine Linux writes a new one.
+[[ "$setMotd" == "1" ]] && {
+	rm -rf /etc/motd
+	touch /etc/motd
+}
+
+# Use kernel "virt" if be executed on virtual machine.
+[[ "$virtualizationStatus" == "1" ]] && kernelType="virt" || kernelType="lts"
+
+# Install to hard drive.
+KERNELOPTS="$serialConsolePropertiesForGrub"
+export KERNELOPTS
+export BOOTLOADER="grub"
+verify_target || fail 'Disk identity changed'
+printf 'y' | setup-disk -m sys -k "$kernelType" -s 0 "$IncDisk" || fail 'setup-disk failed'
+
+# Reboot, the system in the memory will all be written to the hard drive.
+sync || fail 'Cannot sync disk'
+exec reboot
+INSTALLNET_ALPINE_STAGE
+		;;
+	windowsConf.start) cat <<'INSTALLNET_WINDOWS_STAGE'
+#!/bin/ash
+#
+# Alpine Linux use "ash" as the default shell.
+
+exec >/dev/console 2>&1
+fail() { echo "[InstallNET] $*; stopped, DO NOT reboot." >&2; exit 1; }
+verify_target() {
+    [ -b "$IncDisk" ] || return 1
+    dev=/sys/class/block/${IncDisk##*/}
+    [ ! -e "$dev/partition" ] && [ "$(cat "$dev/ro")" = 0 ] || return 1
+    sectors=$(cat /root/installnet.sectors) || return 1
+    [ -n "$sectors" ] && [ "$(cat "$dev/size")" = "$sectors" ] || return 1
+    field=$(cat /root/installnet.field) || return 1
+    case "$field" in
+        none) return 0 ;;
+        wwid|serial|device/serial) [ -s /root/installnet.id ] && [ "$(cat "$dev/$field")" = "$(cat /root/installnet.id)" ] ;;
+        *) return 1 ;;
+    esac
+}
+stream_image() {
+    case "$DEC_CMD" in
+        xzcat) set -- xzcat ;;
+        gunzip) set -- gunzip -dc ;;
+        *) return 1 ;;
+    esac
+    [ -n "$DDURL" ] && command -v "$1" >/dev/null && command -v wget >/dev/null || return 1
+    # Capture failures even on an installer shell with no pipefail support.
+    # Re-starting wget mid-stream can duplicate bytes, so use one attempt.
+    marks=$(mktemp -d /tmp/installnet.XXXXXX) || return 1
+    (if [ -s /root/installnet-ca.pem ]; then
+        wget --ca-certificate=/root/installnet-ca.pem -T 30 -t 1 -O - "$DDURL"
+    else
+        wget -T 30 -t 1 -O - "$DDURL"
+    fi && : >"$marks/fetched") |
+        ("$@" && : >"$marks/decoded") |
+        dd of="$IncDisk" bs=64k || return 1
+    [ -f "$marks/fetched" ] && [ -f "$marks/decoded" ] && sync
+}
+
+# Delete the initial script itself to prevent to be executed in the new system.
+rm -f /etc/local.d/windowsConf.start
+rm -f /etc/runlevels/default/local
+
+# Install necessary components.
+apk update
+apk add coreutils grep sed || fail "Cannot install initial tools"
+
+# Get Windows static networking configurations.
+confFile="/root/alpine.config"
+
+# Read configs from initial file.
+IncDisk=$(grep "IncDisk" $confFile | awk '{print $2}')
+LinuxMirror=$(grep -w "LinuxMirror" $confFile | awk '{print $2}')
+alpineVer=$(grep "alpineVer" $confFile | awk '{print $2}')
+IPv4=$(grep "IPv4" $confFile | awk '{print $2}')
+MASK=$(grep "MASK" $confFile | awk '{print $2}')
+actualIp4Subnet=$(grep "actualIp4Subnet" $confFile | awk '{print $2}')
+GATE=$(grep "GATE" $confFile | awk '{print $2}')
+ipDNS1=$(grep "ipDNS1" $confFile | awk '{print $2}')
+ipDNS2=$(grep "ipDNS2" $confFile | awk '{print $2}')
+ip6Addr=$(grep "ip6Addr" $confFile | awk '{print $2}')
+ip6Mask=$(grep "ip6Mask" $confFile | awk '{print $2}')
+actualIp6Prefix=$(grep "actualIp6Prefix" $confFile | awk '{print $2}')
+ip6Gate=$(grep "ip6Gate" $confFile | awk '{print $2}')
+ip6DNS1=$(grep "ip6DNS1" $confFile | awk '{print $2}')
+ip6DNS2=$(grep "ip6DNS2" $confFile | awk '{print $2}')
+IFS= read -r DDURL </root/installnet.url || fail 'Missing image URL'
+windowsStaticConfigCmd=$(grep "windowsStaticConfigCmd" $confFile | awk '{print $2}')
+Network4Config=$(grep "Network4Config" $confFile | awk '{print $2}')
+Network6Config=$(grep "Network6Config" $confFile | awk '{print $2}')
+DEC_CMD=$(grep "DEC_CMD" $confFile | awk '{print $2}')
+
+# Reset configurations of repositories.
+true >/etc/apk/repositories
+setup-apkrepos $LinuxMirror/$alpineVer/main
+setup-apkcache /var/cache/apk
+
+# Add community mirror.
+sed -i '$a\'$LinuxMirror'/'$alpineVer'/community' /etc/apk/repositories
+# Add edge testing to the repositories
+# sed -i '$a\'$LinuxMirror'/edge/testing' /etc/apk/repositories
+
+# Synchronize time from hardware.
+hwclock -s || true
+
+# Install necessary components.
+apk update
+apk add fuse gzip hdparm multipath-tools musl ntfs-3g util-linux wget xz ca-certificates || fail "Cannot install image tools"
+
+wget -q -T 30 -t 3 -O /root/installnet.bat "$windowsStaticConfigCmd" &&
+    grep -qi '^@echo off' /root/installnet.bat || fail 'Invalid Windows network template'
+verify_target || fail 'Disk identity changed'
+stream_image || fail 'Download, decompression or disk write failed'
+
+# Get valid loop device.
+loopDevice=$(losetup -f) || fail "No free loop device"
+loopDeviceNum=${loopDevice##*/}
+
+# Make a soft link between valid loop device and disk.
+losetup "$loopDevice" "$IncDisk" || fail "Cannot map disk"
+
+# Get mapper partition.
+mapperDevice=$(kpartx -av $loopDevice | grep "$loopDeviceNum" | sort -rn | sed -n '1p' | awk '{print $3}')
+
+# Mount Windows dd partition to /mnt .
+[ -n "$mapperDevice" ] && ntfs-3g /dev/mapper/$mapperDevice /mnt || fail "Cannot mount image"
+
+# Download initiate file.
+setupCompleteFile='/mnt/Users/Administrator/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup/SetupComplete.bat'
+cp /root/installnet.bat "$setupCompleteFile" || fail 'Cannot install Windows network template'
+
+# Write IPv4 static config script to setup step.
+if [[ "$Network4Config" == "isStatic" && -n "$IPv4" && -n "$actualIp4Subnet" && -n "$GATE" ]]; then
+	sed -ri "s/IPv4/$IPv4/g" "$setupCompleteFile"
+	sed -ri "s/actualIp4Subnet/$actualIp4Subnet/g" "$setupCompleteFile"
+	sed -ri "s/GATE/$GATE/g" "$setupCompleteFile"
+	sed -ri "s/ipDNS1/$ipDNS1/g" "$setupCompleteFile"
+	sed -ri "s/ipDNS2/$ipDNS2/g" "$setupCompleteFile"
+else
+	sed -ri "s/setipv4mode=on/setipv4mode=off/g" "$setupCompleteFile"
+fi
+
+# Write IPv6 static config script to setup step.
+if [[ "$Network6Config" == "isStatic" && -n "$ip6Addr" && -n "$actualIp6Prefix" && -n "$ip6Gate" ]]; then
+	sed -ri "s/ip6Addr/$ip6Addr/g" "$setupCompleteFile"
+	sed -ri "s/actualIp6Prefix/$actualIp6Prefix/g" "$setupCompleteFile"
+	sed -ri "s/ip6Gate/$ip6Gate/g" "$setupCompleteFile"
+	sed -ri "s/ip6DNS1/$ip6DNS1/g" "$setupCompleteFile"
+	sed -ri "s/ip6DNS2/$ip6DNS2/g" "$setupCompleteFile"
+else
+	sed -ri "s/setipv6mode=on/setipv6mode=off/g" "$setupCompleteFile"
+fi
+
+# Umount mounted directory and loop device.
+umount /mnt || fail "Unmount failed"
+kpartx -dv $loopDevice || fail "Unmount failed"
+losetup -d $loopDevice || fail "Unmount failed"
+
+# Reboot, the temporary intermediary system of AlpineLinux which is executing in memory will be destroyed during the power down and then server will reboot to the newly installed system immediately.
+sync || fail 'Cannot sync disk'
+exec reboot
+INSTALLNET_WINDOWS_STAGE
+		;;
+	ubuntuConf.start) cat <<'INSTALLNET_UBUNTU_STAGE'
+#!/bin/ash
+#
+# Alpine Linux use "ash" as the default shell.
+
+exec >/dev/console 2>&1
+fail() { echo "[InstallNET] $*; stopped, DO NOT reboot." >&2; exit 1; }
+verify_target() {
+    [ -b "$IncDisk" ] || return 1
+    dev=/sys/class/block/${IncDisk##*/}
+    [ ! -e "$dev/partition" ] && [ "$(cat "$dev/ro")" = 0 ] || return 1
+    sectors=$(cat /root/installnet.sectors) || return 1
+    [ -n "$sectors" ] && [ "$(cat "$dev/size")" = "$sectors" ] || return 1
+    field=$(cat /root/installnet.field) || return 1
+    case "$field" in
+        none) return 0 ;;
+        wwid|serial|device/serial) [ -s /root/installnet.id ] && [ "$(cat "$dev/$field")" = "$(cat /root/installnet.id)" ] ;;
+        *) return 1 ;;
+    esac
+}
+stream_image() {
+    case "$DEC_CMD" in
+        xzcat) set -- xzcat ;;
+        gunzip) set -- gunzip -dc ;;
+        *) return 1 ;;
+    esac
+    [ -n "$DDURL" ] && command -v "$1" >/dev/null && command -v wget >/dev/null || return 1
+    # Capture failures even on an installer shell with no pipefail support.
+    # Re-starting wget mid-stream can duplicate bytes, so use one attempt.
+    marks=$(mktemp -d /tmp/installnet.XXXXXX) || return 1
+    (if [ -s /root/installnet-ca.pem ]; then
+        wget --ca-certificate=/root/installnet-ca.pem -T 30 -t 1 -O - "$DDURL"
+    else
+        wget -T 30 -t 1 -O - "$DDURL"
+    fi && : >"$marks/fetched") |
+        ("$@" && : >"$marks/decoded") |
+        dd of="$IncDisk" bs=64k || return 1
+    [ -f "$marks/fetched" ] && [ -f "$marks/decoded" ] && sync
+}
+
+# Delete the initial script itself to prevent to be executed in the new system.
+rm -f /etc/local.d/ubuntuConf.start
+rm -f /etc/runlevels/default/local
+
+# Install necessary components.
+apk update
+apk add coreutils grep sed || fail "Cannot install initial tools"
+
+# Get Ubuntu Linux configurations.
+confFile='/root/alpine.config'
+cloudInitFile='/mnt/etc/cloud/cloud.cfg.d/99-fake_cloud.cfg'
+
+# Read configs from initial file.
+IncDisk=$(grep "IncDisk" $confFile | awk '{print $2}')
+LinuxMirror=$(grep -w "LinuxMirror" $confFile | awk '{print $2}')
+alpineVer=$(grep "alpineVer" $confFile | awk '{print $2}')
+distYearsNum=$(grep "ubuntuDigital" $confFile | awk '{print $2}' | cut -d'.' -f 1)
+TimeZone1=$(grep "TimeZone" $confFile | awk '{print $2}' | cut -d'/' -f 1)
+TimeZone2=$(grep "TimeZone" $confFile | awk '{print $2}' | cut -d'/' -f 2)
+passwordHash=$(awk '$1=="passwordHash" {print $2; exit}' "$confFile")
+case "$passwordHash" in '$6$'*) ;; *) fail 'Missing SHA-512 password hash' ;; esac
+sshPORT=$(grep "sshPORT" $confFile | awk '{print $2}')
+networkAdapter=$(grep "networkAdapter" $confFile | awk '{print $2}')
+IPv4=$(grep "IPv4" $confFile | awk '{print $2}')
+MASK=$(grep "MASK" $confFile | awk '{print $2}')
+ipPrefix=$(grep "ipPrefix" $confFile | awk '{print $2}')
+actualIp4Prefix=$(grep "actualIp4Prefix" $confFile | awk '{print $2}')
+GATE=$(grep "GATE" $confFile | awk '{print $2}')
+ipDNS1=$(grep "ipDNS1" $confFile | awk '{print $2}')
+ipDNS2=$(grep "ipDNS2" $confFile | awk '{print $2}')
+iAddrNum=$(grep "iAddrNum" $confFile | awk '{print $2}')
+writeIpsCmd=$(grep "writeIpsCmd" $confFile | awk '{print $2}')
+ip6Addr=$(grep "ip6Addr" $confFile | awk '{print $2}')
+ip6Mask=$(grep "ip6Mask" $confFile | awk '{print $2}')
+actualIp6Prefix=$(grep "actualIp6Prefix" $confFile | awk '{print $2}')
+ip6Gate=$(grep "ip6Gate" $confFile | awk '{print $2}')
+ip6DNS1=$(grep "ip6DNS1" $confFile | awk '{print $2}')
+ip6DNS2=$(grep "ip6DNS2" $confFile | awk '{print $2}')
+i6AddrNum=$(grep "i6AddrNum" $confFile | awk '{print $2}')
+writeIp6sCmd=$(grep "writeIp6sCmd" $confFile | awk '{print $2}')
+setIPv6=$(grep "setIPv6" $confFile | awk '{print $2}')
+HostName=$(grep "HostName" $confFile | awk '{print $2}')
+IFS= read -r DDURL </root/installnet.url || fail 'Missing image URL'
+DEC_CMD=$(grep "DEC_CMD" $confFile | awk '{print $2}')
+targetLinuxMirror=$(grep "targetLinuxMirror" $confFile | awk '{print $2}')
+targetLinuxSecurityMirror=$(grep "targetLinuxSecurityMirror" $confFile | awk '{print $2}')
+cloudInitUrl=$(grep "cloudInitUrl" $confFile | awk '{print $2}')
+setFail2banStatus=$(grep "setFail2banStatus" $confFile | awk '{print $2}')
+serialConsolePropertiesForGrub=$(grep "serialConsolePropertiesForGrub" $confFile | sed -e 's/serialConsolePropertiesForGrub  //g')
+
+# Reset configurations of repositories.
+true >/etc/apk/repositories
+setup-apkrepos $LinuxMirror/$alpineVer/main
+setup-apkcache /var/cache/apk
+
+# Add community mirror.
+sed -i '$a\'$LinuxMirror'/'$alpineVer'/community' /etc/apk/repositories
+# Add edge testing to the repositories
+# sed -i '$a\'$LinuxMirror'/edge/testing' /etc/apk/repositories
+
+# Synchronize time from hardware.
+hwclock -s || true
+
+# Install necessary components.
+apk update
+apk add hdparm multipath-tools util-linux wget xz ca-certificates || fail "Cannot install image tools"
+
+wget -q -T 30 -t 3 -O /root/installnet.cfg "$cloudInitUrl" &&
+    grep -q '^#cloud-config' /root/installnet.cfg && grep -q 'password: tmpWORD' /root/installnet.cfg || fail 'Invalid cloud-init template'
+verify_target || fail 'Disk identity changed'
+stream_image || fail 'Download, decompression or disk write failed'
+
+# Get a valid loop device.
+loopDevice=$(losetup -f) || fail "No free loop device"
+loopDeviceNum=${loopDevice##*/}
+
+# Make a soft link between valid loop device and disk.
+losetup "$loopDevice" "$IncDisk" || fail "Cannot map disk"
+
+if [[ "$distYearsNum" -le "22" ]]; then
+	# Get mapper partition.
+	mapperDevice=$(kpartx -av $loopDevice | grep "$loopDeviceNum" | head -n 1 | awk '{print $3}')
+	# Mount Ubuntu dd partition to /mnt .
+	[ -n "$mapperDevice" ] && mount /dev/mapper/$mapperDevice /mnt || fail "Cannot mount image"
+	# Disable IPv6.
+	[[ "$setIPv6" == "0" ]] && {
+		sed -ri 's/GRUB_CMDLINE_LINUX="net.ifnames=0 biosdevname=0"/GRUB_CMDLINE_LINUX="net.ifnames=0 biosdevname=0 ipv6.disable=1"/g' /mnt/etc/default/grub
+		sed -ri 's/ro net.ifnames=0 biosdevname=0/ro net.ifnames=0 biosdevname=0 ipv6.disable=1/g' /mnt/boot/grub/grub.cfg
+	}
+	# Add console, Ubuntu 20.04 is different from Ubuntu 22.04 .
+	[[ ! $(grep "console=tty[0-9] console=ttyS[0-9]" /mnt/etc/default/grub.d/50-cloudimg-settings.cfg) ]] && {
+		sed -ri 's/net.ifnames=0 biosdevname=0/net.ifnames=0 biosdevname=0 console=tty1 console=ttyS0/g' /mnt/etc/default/grub
+		sed -ri 's/net.ifnames=0 biosdevname=0/net.ifnames=0 biosdevname=0 console=tty1 console=ttyS0/g' /mnt/boot/grub/grub.cfg
+	}
+	# Replace serial console parameters.
+	[[ -n "$serialConsolePropertiesForGrub" && $(echo "$serialConsolePropertiesForGrub" | sed 's/[[:space:]]/#/g' | grep "ttyAMA[0-9]") ]] && {
+		sed -ri 's/console=tty1/console=tty1 console=ttyAMA0/g' /mnt/etc/default/grub.d/50-cloudimg-settings.cfg
+		[[ ! $(grep "console=tty[0-9] console=ttyS[0-9]" /mnt/etc/default/grub.d/50-cloudimg-settings.cfg) ]] && {
+			sed -ri 's/console=tty1/console=tty1 console=ttyAMA0/g' /mnt/etc/default/grub
+		}
+		sed -ri 's/console=tty1/console=tty1 console=ttyAMA0/g' /mnt/boot/grub/grub.cfg
+	}
+else
+	# In cloud images of Ubuntu 24.04 and above, the partition of main system files is in the first, the partition of "/grub/grub.cfg" is in the last.
+	mapperDevice=$(kpartx -av $loopDevice | grep "$loopDeviceNum" | sort -rn | head -n 1 | awk '{print $3}')
+	[ -n "$mapperDevice" ] && mount /dev/mapper/$mapperDevice /mnt || fail "Cannot mount image"
+	[[ "$setIPv6" == "0" ]] && {
+		sed -ri 's/ro net.ifnames=0 biosdevname=0/ro net.ifnames=0 biosdevname=0 ipv6.disable=1/g' /mnt/grub/grub.cfg
+	}
+	[[ -n "$serialConsolePropertiesForGrub" && $(echo "$serialConsolePropertiesForGrub" | sed 's/[[:space:]]/#/g' | grep "ttyAMA[0-9]") ]] && {
+		sed -ri 's/console=tty1/console=tty1 console=ttyAMA0/g' /mnt/grub/grub.cfg
+	}
+	umount /mnt || fail "Unmount failed"
+	mapperDevice=$(kpartx -av $loopDevice | grep "$loopDeviceNum" | head -n 1 | awk '{print $3}')
+	[ -n "$mapperDevice" ] && mount /dev/mapper/$mapperDevice /mnt || fail "Cannot mount image"
+	[[ "$setIPv6" == "0" ]] && {
+		sed -ri 's/GRUB_CMDLINE_LINUX="net.ifnames=0 biosdevname=0"/GRUB_CMDLINE_LINUX="net.ifnames=0 biosdevname=0 ipv6.disable=1"/g' /mnt/etc/default/grub
+	}
+	[[ -n "$serialConsolePropertiesForGrub" && $(echo "$serialConsolePropertiesForGrub" | sed 's/[[:space:]]/#/g' | grep "ttyAMA[0-9]") ]] && {
+		sed -ri 's/console=tty1/console=tty1 console=ttyAMA0/g' /mnt/etc/default/grub.d/50-cloudimg-settings.cfg
+	}
+fi
+
+# Download cloud init file.
+cp /root/installnet.cfg "$cloudInitFile" || fail 'Cannot install cloud-init template'
+
+# User config.
+sed -ri 's/sshPORT/'${sshPORT}'/g' $cloudInitFile
+sed -ri 's/HostName/'${HostName}'/g' $cloudInitFile
+
+sed -ri 's/TimeZone/'${TimeZone1}'\/'${TimeZone2}'/g' $cloudInitFile
+sed -ri 's/targetLinuxMirror/'${targetLinuxMirror}'/g' $cloudInitFile
+sed -ri 's/targetLinuxSecurityMirror/'${targetLinuxSecurityMirror}'/g' $cloudInitFile
+sed -ri 's/networkAdapter/'${networkAdapter}'/g' $cloudInitFile
+if [[ "$iAddrNum" -ge "2" ]]; then
+	sed -ri 's#IPv4/ipPrefix#'${writeIpsCmd}'#g' $cloudInitFile
+else
+	sed -ri 's/IPv4/'${IPv4}'/g' $cloudInitFile
+	sed -ri 's/ipPrefix/'${ipPrefix}'/g' $cloudInitFile
+	sed -ri "s/${IPv4}\/${ipPrefix}/${IPv4}\/${actualIp4Prefix}/g" $cloudInitFile
+fi
+sed -ri 's/GATE/'${GATE}'/g' $cloudInitFile
+sed -ri 's/ipDNS1/'${ipDNS1}'/g' $cloudInitFile
+sed -ri 's/ipDNS2/'${ipDNS2}'/g' $cloudInitFile
+if [[ "$i6AddrNum" -ge "2" ]]; then
+	sed -ri 's#ip6Addr/ip6Mask#'${writeIp6sCmd}'#g' $cloudInitFile
+else
+	sed -ri 's/ip6Addr/'${ip6Addr}'/g' $cloudInitFile
+	sed -ri 's/ip6Mask/'${ip6Mask}'/g' $cloudInitFile
+	sed -ri "s/${ip6Addr}\/${ip6Mask}/${ip6Addr}\/${actualIp6Prefix}/g" $cloudInitFile
+fi
+sed -ri 's/ip6Gate/'${ip6Gate}'/g' $cloudInitFile
+sed -ri 's/ip6DNS1/'${ip6DNS1}'/g' $cloudInitFile
+sed -ri 's/ip6DNS2/'${ip6DNS2}'/g' $cloudInitFile
+
+# Disable any datahouse.
+# Reference: https://github.com/canonical/cloud-init/issues/3772
+echo 'datasource_list: [ NoCloud, None ]' >/mnt/etc/cloud/cloud.cfg.d/90_dpkg.cfg
+
+# Disable sshd service to read configs from "ssh.socket" otherwise any changes on "/etc/ssh/sshd_config" will not take effects after Ubuntu 22.10, 23.04, 23.10… .
+# This is a preparation for dealing with the future versions of Ubuntu for example Ubuntu 24.04 LTS and later.
+# Reference: https://discourse.ubuntu.com/t/sshd-now-uses-socket-based-activation-ubuntu-22-10-and-later/30189/23
+rm -rf /mnt/etc/systemd/system/ssh.service.d/*.conf
+sed -ri 's#^Include /etc/ssh/sshd_config.d/#\#Include /etc/ssh/sshd_config.d/#g' /mnt/etc/ssh/sshd_config
+
+# Permit root user login by password, change ssh port.
+sed -ri 's/^#?PermitRootLogin.*/PermitRootLogin yes/g' /mnt/etc/ssh/sshd_config
+sed -ri 's/^#?PasswordAuthentication.*/PasswordAuthentication yes/g' /mnt/etc/ssh/sshd_config
+sed -ri 's/^#?Port.*/Port '${sshPORT}'/g' /mnt/etc/ssh/sshd_config
+# Change ssh port for service of "ssh.socket".
+# https://askubuntu.com/questions/1439461/ssh-default-port-not-changing-ubuntu-22-10
+sed -ri 's/^ListenStream=.*/ListenStream='${sshPORT}'/g' /mnt/lib/systemd/system/ssh.socket
+sed -ri 's/^Accept=.*/Accept=yes/g' /mnt/lib/systemd/system/ssh.socket
+
+# Disable installing fail2ban.
+[[ "$setFail2banStatus" != "1" ]] && {
+	sed -ri 's/dnsutils fail2ban/dnsutils/g' $cloudInitFile
+	sed -i '/\/etc\/fail2ban/d' $cloudInitFile
+	sed -i '/fail2ban enable/d' $cloudInitFile
+	sed -i '/fail2ban restart/d' $cloudInitFile
+}
+
+# Hack cloud init, this method is effective for versions from 22.1.9 to 23.2.2 .
+#
+# Some cloud providers will storage a set of static cloud init configs which are including like "vendor-data", "meta-data", "network-config" and "user-data" in another hard drive with filesystem of iso like "sr0" or "sdb" etc. :
+#
+# [root@WIKIHOST-230702AJ306Z ~]# lsblk -ipf
+# NAME        FSTYPE  FSVER LABEL  UUID                                 FSAVAIL FSUSE% MOUNTPOINTS
+# /dev/sr0    iso9660       cidata 2023-09-01-12-11-27-00                     0   100% /mnt
+#
+# or
+#
+# root@crunchbits-DualStackTest1:~# lsblk -ipf
+# NAME         FSTYPE   FSVER            LABEL           UUID                                 FSAVAIL FSUSE% MOUNTPOINTS
+# /dev/sdb     iso9660  Joliet Extension cidata          2023-09-30-05-08-06-00                     0   100% /mnt
+#
+# Here is the list of the mounted files:
+#
+# [root@WIKIHOST-230702AJ306Z ~]# ls /mnt/
+# meta-data  network-config  user-data  vendor-data
+#
+# The initiate priority of these cloud init config files which were offered by cloud providers was executed in the early stage even laid over our cloud init file
+# which had been storaged in directory of "/etc/cloud/cloud.cfg.d/" named like "99-fake_cloud.cfg" and the earliest command of "bootcmd:" in "99-fake_cloud.cfg" was
+# executed later than them.
+#
+# If the consequence of this situation could not be resolved entirely, we are unable to set user timezone, permit root password login, config vim settings etc.
+# The "user-data" in one cloud provider like "Crunchbits" even prohibit us to root user login although we changed password by "passwd" or added new ssh keys, that's quite serious.
+# Here is the sample of file:
+#
+# root@crunchbits-DualStackTest1:~# cat /mnt/user-data
+# #cloud-config
+# timezone: Europe/London
+# ssh_pwauth: false
+# users:
+#   -
+#     name: root
+#     ssh-authorized-keys:
+#       - 'ssh-rsa abcde'
+#       hashed_passwd: ''
+#       lock_passwd: true
+# runcmd:
+#   - 'DEBIAN_FRONTEND=noninteractive /usr/bin/apt-get ...'
+#
+# I analyzed the log file of cloud init which can be found in directory of "/var/log/cloud-init.log" in "WikiHost" and got some clues:
+#
+# 2023-09-29 03:13:20,892 - util.py[DEBUG]: Reading from /var/lib/cloud/seed/nocloud/user-data (quiet=False)
+# 2023-09-29 03:13:20,893 - util.py[DEBUG]: Reading from /var/lib/cloud/seed/nocloud/meta-data (quiet=False)
+# 2023-09-29 03:13:20,893 - util.py[DEBUG]: Reading from /var/lib/cloud/seed/nocloud/vendor-data (quiet=False)
+# 2023-09-29 03:13:20,893 - util.py[DEBUG]: Reading from /var/lib/cloud/seed/nocloud/network-config (quiet=False)
+# 2023-09-29 03:13:20,893 - util.py[DEBUG]: Reading from /var/lib/cloud/seed/nocloud-net/user-data (quiet=False)
+# 2023-09-29 03:13:20,893 - util.py[DEBUG]: Reading from /var/lib/cloud/seed/nocloud-net/meta-data (quiet=False)
+# 2023-09-29 03:13:20,893 - util.py[DEBUG]: Reading from /var/lib/cloud/seed/nocloud-net/vendor-data (quiet=False)
+# 2023-09-29 03:13:20,893 - util.py[DEBUG]: Reading from /var/lib/cloud/seed/nocloud-net/network-config (quiet=False)
+# 2023-09-29 03:13:20,894 - subp.py[DEBUG]: Running command ['blkid', '-tTYPE=vfat', '-odevice'] with allowed return codes [0, 2] (shell=False, capture=True)
+# 2023-09-29 03:13:21,053 - subp.py[DEBUG]: Running command ['blkid', '-tTYPE=iso9660', '-odevice'] with allowed return codes [0, 2] (shell=False, capture=True)
+# 2023-09-29 03:13:22,381 - subp.py[DEBUG]: Running command ['blkid', '-tLABEL=CIDATA', '-odevice'] with allowed return codes [0, 2] (shell=False, capture=True)
+# 2023-09-29 03:13:22,486 - subp.py[DEBUG]: Running command ['blkid', '-tLABEL=cidata', '-odevice'] with allowed return codes [0, 2] (shell=False, capture=True)
+# 2023-09-29 03:13:22,584 - subp.py[DEBUG]: Running command ['blkid', '-tLABEL_FATBOOT=cidata', '-odevice'] with allowed return codes [0, 2] (shell=False, capture=True)
+# 2023-09-29 03:13:22,679 - DataSourceNoCloud.py[DEBUG]: Attempting to use data from /dev/sr0
+#
+# Another log was generated in "Crunchbits":
+#
+# 2023-09-30 10:39:04,417 - util.py[DEBUG]: Be similar with above and omitted.
+# 2023-09-30 10:39:04,417 - subp.py[DEBUG]: Running command ['blkid', '-tTYPE=vfat', '-odevice'] with allowed return codes [0, 2] (shell=False, capture=True)
+# 2023-09-30 10:39:04,479 - subp.py[DEBUG]: Running command ['blkid', '-tTYPE=iso9660', '-odevice'] with allowed return codes [0, 2] (shell=False, capture=True)
+# 2023-09-30 10:39:04,572 - subp.py[DEBUG]: Running command ['blkid', '-tLABEL=CIDATA', '-odevice'] with allowed return codes [0, 2] (shell=False, capture=True)
+# 2023-09-30 10:39:04,663 - subp.py[DEBUG]: Running command ['blkid', '-tLABEL=cidata', '-odevice'] with allowed return codes [0, 2] (shell=False, capture=True)
+# 2023-09-30 10:39:04,748 - subp.py[DEBUG]: Running command ['blkid', '-tLABEL_FATBOOT=cidata', '-odevice'] with allowed return codes [0, 2] (shell=False, capture=True)
+# 2023-09-30 10:39:04,836 - DataSourceNoCloud.py[DEBUG]: Attempting to use data from /dev/sdb
+#
+# The log generated in "Racknerd" which is using "SolusVM" panel to manage and initiate virtual machines without using cloud init, so there are no "user-data" in "/dev/vdb" or "/dev/sr1" etc.
+# and the initial of cloud init was not affected by items came from upstream cloud providers. Here is the record:
+#
+# 2023-09-29 21:37:54,936 - util.py[DEBUG]: Be similar with above and omitted.
+# 2023-09-29 21:37:54,936 - subp.py[DEBUG]: Running command ['blkid', '-tTYPE=vfat', '-odevice'] with allowed return codes [0, 2] (shell=False, capture=True)
+# 2023-09-29 21:37:55,007 - subp.py[DEBUG]: Running command ['blkid', '-tTYPE=iso9660', '-odevice'] with allowed return codes [0, 2] (shell=False, capture=True)
+# 2023-09-29 21:37:55,065 - subp.py[DEBUG]: Running command ['blkid', '-tLABEL=CIDATA', '-odevice'] with allowed return codes [0, 2] (shell=False, capture=True)
+# 2023-09-29 21:37:55,128 - subp.py[DEBUG]: Running command ['blkid', '-tLABEL=cidata', '-odevice'] with allowed return codes [0, 2] (shell=False, capture=True)
+# 2023-09-29 21:37:55,191 - subp.py[DEBUG]: Running command ['blkid', '-tLABEL_FATBOOT=cidata', '-odevice'] with allowed return codes [0, 2] (shell=False, capture=True)
+# 2023-09-29 21:37:55,254 - __init__.py[DEBUG]: Datasource DataSourceNoCloud [seed=None][dsmode=net] not updated for events: boot-new-instance
+# 2023-09-29 21:37:55,254 - handlers.py[DEBUG]: finish: init-local/search-NoCloud: SUCCESS: no local data found from DataSourceNoCloud
+#
+# I'm not quite familiar with python, but I discovered that "subp.py" called "blkid" commands of bash and tried to found any valid cloud init configs if they were in any filesystem of iso9660 drive
+# and then applied them on a very, very, very early stage. That's why we wrote our own cloud init configs into "99-fake_cloud.cfg" even through but it was not be executed completely.
+# We can also use "blkid" to repeat the behavior of cloud init, here are the results of those three machines:
+#
+# root@crunchbits-DualStackTest1:~# blkid -tTYPE=vfat -odevice
+# /dev/sda15
+# root@crunchbits-DualStackTest1:~# blkid -tTYPE=iso9660 -odevice
+# /dev/sdb
+# root@crunchbits-DualStackTest1:~# blkid -tLABEL=cidata -odevice
+# /dev/sdb
+#
+# [root@WIKIHOST-230702AJ306Z ~]# blkid -tTYPE=vfat -odevice
+# /dev/vda1
+# [root@WIKIHOST-230702AJ306Z ~]# blkid -tTYPE=iso9660 -odevice
+# /dev/sr0
+# [root@WIKIHOST-230702AJ306Z ~]# blkid -tLABEL=cidata -odevice
+# /dev/sr0
+#
+# root@racknerd-20fb37:~# blkid -tTYPE=vfat -odevice
+# /dev/vda15
+# root@racknerd-20fb37:~# blkid -tTYPE=iso9660 -odevice
+# root@racknerd-20fb37:~# blkid -tLABEL=cidata -odevice
+#
+# We can make a obvious conclusion that when booting from a newly installed linux system which belongs to cloud image, cloud init will scan any valid iso filesystem hard drives and attempt to
+# find any existed valid cloud init configs which were named by "meta-data, user-data etc." and treat them as the most prioritized configs so that this case contributes to bring a fatal for us
+# to use our own cloud init config whatever we put any commands in it even in "bootcmd:" because it was executed extremely later than those cloud inits which were storaged in iso drives.
+# I'm so confused that why Canonical has a almost maniacal passion and strange persistence with iso image not only on this case but also on deleting compatible with Debian "preseed" unattended installation method.
+# They didn't intent to deliver a similar solution but told all individual users to install Ubuntu 22.04+ with downloading a huge iso image finally.
+# So fuck you son of bitch, Canonical!
+#
+# We can replace all key words of "iso9660" and "blkid" in "util.py" which belongs to a component of cloud init and give it a failure of finding other hard drives.
+#
+# Due to dissimilar versions of python 3 and other factors, in different linux distributions of cloud images,
+# the directory which contains main programs of cloud init may not the same, for examples:
+#
+# Official cloud image of Ubuntu 22.04.3:
+# /usr/lib/python3/dist-packages/cloudinit/*
+#
+# Official cloud image of Rocky Linux 9.2:
+# /usr/lib/python3.9/site-packages/cloudinit/*
+#
+# Servers provided by Akile.io, DigitalOcean.com also have static disrupt cloud-inits or OpenStacks on device of "/dev/sr0" .
+
+utilProgram=$(find /mnt/usr/lib/python* -name "util.py" | grep "cloudinit" | head -n 1)
+sed -ri 's/iso9660/osi9876/g' $utilProgram
+sed -ri 's#"blkid"#"echo"#g' $utilProgram
+
+# Use hashed passwords in both legacy and current chpasswd fields.
+sed -i -e 's/type: text/type: hash/g' -e "s|tmpWORD|$passwordHash|g" "$cloudInitFile" &&
+    grep -Fq "password: $passwordHash" "$cloudInitFile" && grep -q 'type: hash' "$cloudInitFile" || fail 'Cannot set cloud password'
+# Umount mounted directory and loop device.
+umount /mnt || fail "Unmount failed"
+kpartx -dv $loopDevice || fail "Unmount failed"
+losetup -d $loopDevice || fail "Unmount failed"
+
+# Reboot, the temporary intermediary system of AlpineLinux which is executing in memory will be destroyed during the power down and then server will reboot to the newly installed system immediately.
+sync || fail 'Cannot sync disk'
+exec reboot
+INSTALLNET_UBUNTU_STAGE
+		;;
+	rhelConf.start) cat <<'INSTALLNET_RHEL_STAGE'
+#!/bin/ash
+#
+# Alpine Linux use "ash" as the default shell.
+
+exec >/dev/console 2>&1
+fail() { echo "[InstallNET] $*; stopped, DO NOT reboot." >&2; exit 1; }
+verify_target() {
+    [ -b "$IncDisk" ] || return 1
+    dev=/sys/class/block/${IncDisk##*/}
+    [ ! -e "$dev/partition" ] && [ "$(cat "$dev/ro")" = 0 ] || return 1
+    sectors=$(cat /root/installnet.sectors) || return 1
+    [ -n "$sectors" ] && [ "$(cat "$dev/size")" = "$sectors" ] || return 1
+    field=$(cat /root/installnet.field) || return 1
+    case "$field" in
+        none) return 0 ;;
+        wwid|serial|device/serial) [ -s /root/installnet.id ] && [ "$(cat "$dev/$field")" = "$(cat /root/installnet.id)" ] ;;
+        *) return 1 ;;
+    esac
+}
+stream_image() {
+    case "$DEC_CMD" in
+        xzcat) set -- xzcat ;;
+        gunzip) set -- gunzip -dc ;;
+        *) return 1 ;;
+    esac
+    [ -n "$DDURL" ] && command -v "$1" >/dev/null && command -v wget >/dev/null || return 1
+    # Capture failures even on an installer shell with no pipefail support.
+    # Re-starting wget mid-stream can duplicate bytes, so use one attempt.
+    marks=$(mktemp -d /tmp/installnet.XXXXXX) || return 1
+    (if [ -s /root/installnet-ca.pem ]; then
+        wget --ca-certificate=/root/installnet-ca.pem -T 30 -t 1 -O - "$DDURL"
+    else
+        wget -T 30 -t 1 -O - "$DDURL"
+    fi && : >"$marks/fetched") |
+        ("$@" && : >"$marks/decoded") |
+        dd of="$IncDisk" bs=64k || return 1
+    [ -f "$marks/fetched" ] && [ -f "$marks/decoded" ] && sync
+}
+
+# Delete the initial script itself to prevent to be executed in the new system.
+rm -f /etc/local.d/rhelConf.start
+rm -f /etc/runlevels/default/local
+
+# Install necessary components.
+apk update
+apk add coreutils grep sed || fail "Cannot install initial tools"
+
+# Get RHEL Linux configurations.
+confFile='/root/alpine.config'
+cloudInitFile='/mnt/etc/cloud/cloud.cfg.d/99-fake_cloud.cfg'
+
+# Read configs from initial file.
+rhelArchitecture=$(grep "rhelArchitecture" $confFile | awk '{print $2}')
+IncDisk=$(grep "IncDisk" $confFile | awk '{print $2}')
+LinuxMirror=$(grep -w "LinuxMirror" $confFile | awk '{print $2}')
+alpineVer=$(grep "alpineVer" $confFile | awk '{print $2}')
+TimeZone1=$(grep "TimeZone" $confFile | awk '{print $2}' | cut -d'/' -f 1)
+TimeZone2=$(grep "TimeZone" $confFile | awk '{print $2}' | cut -d'/' -f 2)
+passwordHash=$(awk '$1=="passwordHash" {print $2; exit}' "$confFile")
+case "$passwordHash" in '$6$'*) ;; *) fail 'Missing SHA-512 password hash' ;; esac
+sshPORT=$(grep "sshPORT" $confFile | awk '{print $2}')
+networkAdapter=$(grep "networkAdapter" $confFile | awk '{print $2}')
+IPv4=$(grep "IPv4" $confFile | awk '{print $2}')
+MASK=$(grep "MASK" $confFile | awk '{print $2}')
+ipPrefix=$(grep "ipPrefix" $confFile | awk '{print $2}')
+actualIp4Prefix=$(grep "actualIp4Prefix" $confFile | awk '{print $2}')
+GATE=$(grep "GATE" $confFile | awk '{print $2}')
+ipDNS1=$(grep "ipDNS1" $confFile | awk '{print $2}')
+ipDNS2=$(grep "ipDNS2" $confFile | awk '{print $2}')
+iAddrNum=$(grep "iAddrNum" $confFile | awk '{print $2}')
+writeIpsCmd=$(grep "writeIpsCmd" $confFile | awk '{print $2}')
+ip6Addr=$(grep "ip6Addr" $confFile | awk '{print $2}')
+ip6Mask=$(grep "ip6Mask" $confFile | awk '{print $2}')
+actualIp6Prefix=$(grep "actualIp6Prefix" $confFile | awk '{print $2}')
+ip6Gate=$(grep "ip6Gate" $confFile | awk '{print $2}')
+ip6DNS1=$(grep "ip6DNS1" $confFile | awk '{print $2}')
+ip6DNS2=$(grep "ip6DNS2" $confFile | awk '{print $2}')
+i6AddrNum=$(grep "i6AddrNum" $confFile | awk '{print $2}')
+writeIp6sCmd=$(grep "writeIp6sCmd" $confFile | awk '{print $2}')
+setIPv6=$(grep "setIPv6" $confFile | awk '{print $2}')
+HostName=$(grep "HostName" $confFile | awk '{print $2}')
+IFS= read -r DDURL </root/installnet.url || fail 'Missing image URL'
+DEC_CMD=$(grep "DEC_CMD" $confFile | awk '{print $2}')
+cloudInitUrl=$(grep "cloudInitUrl" $confFile | awk '{print $2}')
+RedHatSeries=$(grep "RedHatSeries" $confFile | awk '{print $2}')
+lowMemMode=$(grep "lowMemMode" $confFile | awk '{print $2}')
+serialConsolePropertiesForGrub=$(grep "serialConsolePropertiesForGrub" $confFile | sed -e 's/serialConsolePropertiesForGrub  //g')
+
+# Reset configurations of repositories.
+true >/etc/apk/repositories
+setup-apkrepos $LinuxMirror/$alpineVer/main
+setup-apkcache /var/cache/apk
+
+# Add community mirror.
+sed -i '$a\'$LinuxMirror'/'$alpineVer'/community' /etc/apk/repositories
+# Add edge testing to the repositories
+# sed -i '$a\'$LinuxMirror'/edge/testing' /etc/apk/repositories
+
+# Synchronize time from hardware.
+hwclock -s || true
+
+# Install necessary components.
+apk update
+apk add hdparm multipath-tools util-linux wget xz ca-certificates || fail "Cannot install image tools"
+
+wget -q -T 30 -t 3 -O /root/installnet.cfg "$cloudInitUrl" &&
+    grep -q '^#cloud-config' /root/installnet.cfg && grep -q 'password: tmpWORD' /root/installnet.cfg || fail 'Invalid cloud-init template'
+verify_target || fail 'Disk identity changed'
+stream_image || fail 'Download, decompression or disk write failed'
+
+# Get valid loop device.
+loopDevice=$(losetup -f) || fail "No free loop device"
+loopDeviceNum=${loopDevice##*/}
+
+# Make a soft link between valid loop device and disk.
+losetup "$loopDevice" "$IncDisk" || fail "Cannot map disk"
+
+# Get mapper partition.
+mapperDevice=$(kpartx -av $loopDevice | grep "$loopDeviceNum" | sort -rn | sed -n '1p' | awk '{print $3}')
+
+# Mount RHEL dd partition to /mnt .
+[ -n "$mapperDevice" ] && mount /dev/mapper/$mapperDevice /mnt || fail "Cannot mount image"
+
+# Download cloud init file.
+cp /root/installnet.cfg "$cloudInitFile" || fail 'Cannot install cloud-init template'
+
+# User config.
+sed -ri 's/HostName/'${HostName}'/g' $cloudInitFile
+
+sed -ri 's/sshPORT/'${sshPORT}'/g' $cloudInitFile
+sed -ri 's/TimeZone/'${TimeZone1}'\/'${TimeZone2}'/g' $cloudInitFile
+sed -ri 's/networkAdapter/'${networkAdapter}'/g' $cloudInitFile
+if [[ "$iAddrNum" -ge "2" ]]; then
+	sed -ri 's#IPv4/ipPrefix#'${writeIpsCmd}'#g' $cloudInitFile
+else
+	sed -ri 's/IPv4/'${IPv4}'/g' $cloudInitFile
+	sed -ri 's/ipPrefix/'${ipPrefix}'/g' $cloudInitFile
+	sed -ri "s/${IPv4}\/${ipPrefix}/${IPv4}\/${actualIp4Prefix}/g" $cloudInitFile
+fi
+sed -ri 's/GATE/'${GATE}'/g' $cloudInitFile
+sed -ri 's/ipDNS1/'${ipDNS1}'/g' $cloudInitFile
+sed -ri 's/ipDNS2/'${ipDNS2}'/g' $cloudInitFile
+if [[ "$i6AddrNum" -ge "2" ]]; then
+	sed -ri 's#ip6Addr/ip6Mask#'${writeIp6sCmd}'#g' $cloudInitFile
+else
+	sed -ri 's/ip6Addr/'${ip6Addr}'/g' $cloudInitFile
+	sed -ri 's/ip6Mask/'${ip6Mask}'/g' $cloudInitFile
+	sed -ri "s/${ip6Addr}\/${ip6Mask}/${ip6Addr}\/${actualIp6Prefix}/g" $cloudInitFile
+fi
+sed -ri 's/ip6Gate/'${ip6Gate}'/g' $cloudInitFile
+sed -ri 's/ip6DNS1/'${ip6DNS1}'/g' $cloudInitFile
+sed -ri 's/ip6DNS2/'${ip6DNS2}'/g' $cloudInitFile
+
+# Disable SELinux permanently.
+sed -ri 's/^SELINUX=.*/SELINUX=disabled/g' /mnt/etc/selinux/config
+
+# Disable IPv6.
+[[ "$setIPv6" == "0" ]] && sed -ri 's/net.ifnames=0 biosdevname=0/net.ifnames=0 biosdevname=0 ipv6.disable=1/g' /mnt/etc/default/grub
+
+# Add tty console for grub.
+sed -ri 's/console=tty0//g' /mnt/etc/default/grub
+sed -ri 's/console=ttyS0,115200n8/console=tty1 console=ttyS0,115200n8/g' /mnt/etc/default/grub
+
+# Replace serial console parameters.
+[[ -n "$serialConsolePropertiesForGrub" && $(echo "$serialConsolePropertiesForGrub" | sed 's/[[:space:]]/#/g' | grep "ttyAMA[0-9]") ]] && {
+	sed -ri 's/console=tty1/console=tty1 console=ttyAMA0,115200n8/g' /mnt/etc/default/grub
+}
+
+# Permit root user login by password, change ssh port.
+sed -ri 's/^#?PermitRootLogin.*/PermitRootLogin yes/g' /mnt/etc/ssh/sshd_config
+sed -ri 's/^#?PasswordAuthentication.*/PasswordAuthentication yes/g' /mnt/etc/ssh/sshd_config
+sed -ri 's/^#?Port.*/Port '${sshPORT}'/g' /mnt/etc/ssh/sshd_config
+
+# Disable allocate swap.
+# Note: Swap allowcation in "runcmd:" stage during execution of cloud init on aarch64 CPU architecture would cause a fatal because of "cloud-final.service" runs failed.
+[[ "$lowMemMode" != "1" || "$rhelArchitecture" == "aarch64" ]] && sed -i '/swapspace/d' $cloudInitFile
+
+# Hack cloud init.
+# Note: this trick has a great effect on Ubuntu 20.04+, AlmaLinux / Rocky 9+ in almost any cloud platforms but unfortunately it
+# is not suitable for Rocky 8 otherwise cloud init will meet a fatal may because of the lower version of python3.6(others are 3.9).
+# More details: https://github.com/leitbogioro/Tools/blob/master/Linux_reinstall/Ubuntu/ubuntuInit.sh
+[[ "$RedHatSeries" -ge "9" ]] && {
+	utilProgram=$(find /mnt/usr/lib/python* -name "util.py" | grep "cloudinit" | head -n 1)
+	sed -ri 's/iso9660/osi9876/g' $utilProgram
+	sed -ri 's#"blkid"#"echo"#g' $utilProgram
+}
+
+# Use hashed passwords in both legacy and current chpasswd fields.
+sed -i -e 's/type: text/type: hash/g' -e "s|tmpWORD|$passwordHash|g" "$cloudInitFile" &&
+    grep -Fq "password: $passwordHash" "$cloudInitFile" && grep -q 'type: hash' "$cloudInitFile" || fail 'Cannot set cloud password'
+# Umount mounted directory and loop device.
+umount /mnt || fail "Unmount failed"
+kpartx -dv $loopDevice || fail "Unmount failed"
+losetup -d $loopDevice || fail "Unmount failed"
+
+# Reboot, the temporary intermediary system of AlpineLinux which is executing in memory will be destroyed during the power down and then server will reboot to the newly installed system immediately.
+sync || fail 'Cannot sync disk'
+exec reboot
+INSTALLNET_RHEL_STAGE
+		;;
+	*) return 1 ;;
+	esac
+}
+
 checkSys
 
 # Get the name of network adapter($interface).
@@ -3976,22 +4225,17 @@ checkIpv4OrIpv6 "$ipAddr" "$ip6Addr" "208.67.220.220" "9.9.9.9" "64.6.65.6" "101
 # Youtube, Instagram, Wikipedia and BBC are all have public IPv4 and IPv6 address and are also banned in mainland of China.
 checkCN "$IPStackType" "www.youtube.com" "www.instagram.com" "www.wikipedia.org" "bbc.com"
 
-checkEfi "/sys/firmware/efi"
+checkEfi "/sys/firmware/efi/efivars/" "/sys/firmware/efi/vars/" "/sys/firmware/efi/runtime-map/" "/sys/firmware/efi/mok-variables/"
 
 checkVirt
 
-if [[ "$sshPORT" ]]; then
-	if [[ ! ${sshPORT} -ge "1" ]] || [[ ! ${sshPORT} -le "65535" ]] || [[ $(grep '^[[:digit:]]*$' <<<'${sshPORT}') ]]; then
-		sshPORT='22'
-	fi
-else
-	sshPORT=$(grep -Ei "^port|^#port" /etc/ssh/sshd_config | head -n 1 | awk -F' ' '{print $2}')
-	[[ "$sshPORT" == "" ]] && sshPORT=$(netstat -anp | grep -i 'sshd: root' | grep -iw 'tcp' | awk '{print $4}' | head -n 1 | cut -d':' -f'2')
-	[[ "$sshPORT" == "" ]] && sshPORT=$(netstat -anp | grep -i 'sshd: root' | grep -iw 'tcp6' | awk '{print $4}' | head -n 1 | awk -F':' '{print $NF}')
-	if [[ "$sshPORT" == "" ]] || [[ ! ${sshPORT} -ge "1" ]] || [[ ! ${sshPORT} -le "65535" ]] || [[ $(grep '^[[:digit:]]*$' <<<'${sshPORT}') ]]; then
-		sshPORT='22'
-	fi
+if [[ -z $sshPORT ]]; then
+	sshPORT=$(sshd -T 2>/dev/null | awk '$1=="port" {print $2; exit}')
+	[[ -n $sshPORT ]] || sshPORT=$(awk 'tolower($1)=="port" {print $2;exit}' /etc/ssh/sshd_config)
+	sshPORT=${sshPORT:-22}
 fi
+[[ $sshPORT =~ ^[0-9]{1,5}$ ]] && ((10#$sshPORT >= 1 && 10#$sshPORT <= 65535)) || die 'Invalid SSH port.'
+sshPORT=$((10#$sshPORT))
 
 [[ -n "$Relese" ]] || Relese='Debian'
 linux_relese=$(echo "$Relese" | sed 's/\ //g' | sed -r 's/(.*)/\L\1/')
@@ -4003,7 +4247,7 @@ linux_relese=$(echo "$Relese" | sed 's/\ //g' | sed -r 's/(.*)/\L\1/')
 	[ "$Relese" == 'CentOS' ] && tmpDIST='9'
 	[ "$Relese" == 'RockyLinux' ] && tmpDIST='9'
 	[ "$Relese" == 'AlmaLinux' ] && tmpDIST='9'
-	[ "$Relese" == 'Fedora' ] && tmpDIST='45'
+	[ "$Relese" == 'Fedora' ] && tmpDIST='43'
 }
 [[ -z "$finalDIST" ]] && {
 	[ "$targetRelese" == 'Ubuntu' ] && finalDIST='22.04'
@@ -4016,8 +4260,9 @@ if [[ -n "$tmpDIST" ]]; then
 fi
 
 if [[ "$loaderMode" == "0" ]]; then
-	if ! checkGrub "/boot/grub/" "/boot/grub2/" "/etc/" "grub.cfg" "grub.conf" "/boot/efi/EFI/"; then
-		echo -ne "\n[${red}Error${plain}] No usable GRUB configuration found. Use --loader to export the boot files.\n"
+	checkGrub "/boot/grub/" "/boot/grub2/" "/etc/" "grub.cfg" "grub.conf" "/boot/efi/EFI/"
+	if [[ -z "$GRUBTYPE" ]]; then
+		echo -ne "\n[${red}Error${plain}] Not found grub!\n"
 		exit 1
 	fi
 	checkConsole "$VER"
@@ -4027,19 +4272,6 @@ clear
 
 [[ ! -d "/tmp/" ]] && mkdir /tmp
 
-[[ -n "$aliyundunProcess" ]] && {
-	echo -ne "\n[${red}Warning${plain}] ${blue}AliYunDun${plain} is detected on your server, the components will be removed compeletely because they may obstruct the following flow. \n"
-}
-
-# Disable SELinux
-[[ -f /etc/selinux/config ]] && {
-	SELinuxStatus=$(sestatus -v | grep -i "selinux status:" | grep "enabled")
-	[[ "$SELinuxStatus" != "" ]] && {
-		echo -ne "\n${aoiBlue}# Disabling SELinux${plain}\n"
-		setenforce 0 2>/dev/null
-		echo -e "\nSuccess"
-	}
-}
 
 # RAM of RedHat series is 2.2GB required at least for native install, for dd is 512MB.
 [[ "$setNetbootXyz" == "0" ]] && {
@@ -4127,7 +4359,7 @@ clear
 
 echo -ne "\n${aoiBlue}# Check Dependence${plain}\n\n"
 
-dependence awk,basename,cat,cpio,curl,cut,dirname,file,find,grep,gzip,iconv,ip,lsblk,openssl,sed,wget
+dependence awk,basename,cat,cpio,curl,cut,dirname,file,find,grep,gzip,iconv,ip,lsblk,cmp,od,openssl,sed,wget
 
 ipDNS1=$(echo $ipDNS | cut -d ' ' -f 1)
 ipDNS2=$(echo $ipDNS | cut -d ' ' -f 2)
@@ -4175,7 +4407,7 @@ if [[ "$setNet" == "0" ]]; then
 	setDhcpOrStatic "$tmpDHCP" "$virtWhat" "$virtType"
 	getIPv4Address
 	[[ "$IPStackType" != "IPv4Stack" ]] && getIPv6Address
-	if [[ "$tmpDHCP" != dhcp ]] && [[ "$IPStackType" == "BiStack" && "$iAddrNum" -ge "2" || "$i6AddrNum" -ge "2" ]]; then
+	if [[ "$IPStackType" == "BiStack" && "$iAddrNum" -ge "2" || "$i6AddrNum" -ge "2" ]]; then
 		if [[ "$linux_relese" == 'debian' ]] || [[ "$linux_relese" == 'kali' ]] || [[ "$linux_relese" == 'alpinelinux' ]]; then
 			Network4Config="isStatic"
 		fi
@@ -4226,42 +4458,32 @@ echo "$TimeZone"
 echo -ne "\n${aoiBlue}# Hostname${plain}\n\n"
 echo "$HostName"
 
-generatedRootPassword=0
-if [[ "$setAutoConfig" == 1 && "$setNetbootXyz" == 0 && ( "$ddMode" == 0 || ( -n "$targetRelese" && "$targetRelese" != Windows ) ) ]]; then
-    if [[ -z "$tmpWORD" ]]; then
-        tmpWORD=$(openssl rand -hex 18) || exit 1
-        [[ "$tmpWORD" =~ ^[a-f0-9]{36}$ ]] || exit 1
-        generatedRootPassword=1
-    fi
-    if [[ "$tmpWORD" == *$'\n'* || "$tmpWORD" == *$'\r'* ]]; then
-        echo 'A password must be one line.' >&2
-        exit 1
-    fi
-    myPASSWORD=$(printf '%s\n' "$tmpWORD" | openssl passwd -6 -stdin) || exit 1
-    if [[ ! "$myPASSWORD" =~ ^\$6\$[A-Za-z0-9./]+\$[A-Za-z0-9./]+$ ]]; then
-        echo 'Unable to generate a SHA-512 password hash.' >&2
-        exit 1
-    fi
+if [[ $targetRelese == Windows || ( -z $targetRelese && $ddMode == 1 ) ]]; then
+	# Arbitrary images own their credentials. Do not advertise an unused password.
+	myPASSWORD='!'
+else
+	preparePassword
 fi
 
 echo -ne "\n${aoiBlue}# SSH or RDP Port, Username and Password${plain}\n\n"
-if [[ "$targetRelese" == 'Windows' && "$tmpURL" == "" || "$tmpURL" =~ "dl.lamp.sh" ]]; then
+if [[ "$targetRelese" == Windows && ( -z $tmpURL || $tmpURL == https://dl.lamp.sh/* ) ]]; then
 	echo "3389"
 	echo "Administrator"
 	echo "Teddysun.com"
-elif [[ -z "$targetRelese" && "$ddMode" == '1' ]]; then
+elif [[ "$targetRelese" == Windows || ( -z "$targetRelese" && "$ddMode" == 1 ) ]]; then
 	echo -e "N/A\nN/A\nN/A"
 else
 	echo "$sshPORT"
 	echo "root"
-	if [[ "$generatedRootPassword" == 1 ]]; then
-		printf 'Generated root password (save now): %s\n' "$tmpWORD"
+	if [[ $generatedPassword == 1 ]]; then
+		printf 'Generated password (save before reboot): %s\n' "$tmpWORD"
 	else
-		echo 'Custom password, not printed.'
+		printf '%s\n' "$tmpWORD"
 	fi
 fi
 
-prepareStorage || exit 1
+unset tmpWORD
+getDisk "$setDisk" "$linux_relese"
 if [[ "$targetRelese" == 'AlmaLinux' ]] || [[ "$targetRelese" == 'Rocky' ]]; then
 	[[ "$diskCapacity" -lt "10737418240" ]] && {
 		echo -ne "\n[${red}Error${plain}] Minimum system hard drive requirement is 10 GB! \n\n"
@@ -4274,60 +4496,75 @@ elif [[ "$targetRelese" == 'Windows' ]]; then
 	}
 fi
 echo -ne "\n${aoiBlue}# Formatting and Installing Drives${plain}\n\n"
-if [[ -n "$setRaid" || ( "$setDisk" == all && "$linux_relese" != debian && "$linux_relese" != kali ) ]]; then
-	echo "$AllDisks"
-else
-	echo "${IncDisk:-N/A}"
-fi
+[[ "$setDisk" == "all" || -n "$setRaid" ]] && echo "$AllDisks" || echo "$IncDisk"
 
 echo -ne "\n${aoiBlue}# Motherboard Firmware${plain}\n\n"
 [[ "$EfiSupport" == "enabled" ]] && echo "UEFI" || echo "BIOS"
 
+[[ "$setNetbootXyz" == "1" ]] && SpikCheckDIST="1"
+if [[ "$SpikCheckDIST" == '0' ]]; then
+	echo -ne "\n${aoiBlue}# Check DIST${plain}\n"
+	[[ "$linux_relese" == 'debian' ]] && DistsList="$(wget -qO- "$LinuxMirror/dists/" | grep -o 'href=.*/"' | cut -d'"' -f2 | sed '/-\|old\|README\|Debian\|experimental\|stable\|test\|sid\|devel/d' | grep '^[^/]' | sed -n '1h;1!H;$g;s/\n//g;s/\//\;/g;$p')"
+	[[ "$linux_relese" == 'kali' ]] && DistsList="$(wget -qO- "$LinuxMirror/dists/" | grep -o 'href=.*/"' | cut -d'"' -f2 | sed '/debian\|only\|last\|edge/d' | grep '^[^/]' | sed -n '1h;1!H;$g;s/\n//g;s/\//\;/g;$p')"
+	[[ "$linux_relese" == 'alpinelinux' ]] && DistsList="$(wget --no-check-certificate -qO- "$LinuxMirror/" | grep -o 'href=.*/"' | cut -d'"' -f2 | sed '/-/d' | grep '^[^/]' | sed -n '1h;1!H;$g;s/\n//g;s/\//\;/g;$p')"
+	for CheckDEB in $(echo "$DistsList" | sed 's/;/\n/g'); do
+		# In some mirror, the value of parameter "DistsList" is "?C=N;O=Dbookworm;bullseye;buster;http:;;wisepoint.jp;product;wpshibb;"
+		# The second item in "DistsList" which is splited by ";" is O=Dbookworm.
+		# So we need to check whether "DIST" is approximately equal(contains) to "CheckDEB".
+		[[ "$CheckDEB" =~ "$DIST" ]] && FindDists='1' && break
+	done
+	[[ "$FindDists" == '0' ]] && {
+		echo -ne "\n[${red}Error${plain}] The dists version not found, Please check it! \n\n"
+		exit 1
+	}
+	echo -e "\nSuccess"
+fi
+
 if [[ "$ddMode" == '1' ]]; then
 	if [[ "$targetRelese" == 'Ubuntu' ]]; then
-		case "${finalDIST,,}" in
-			20.04|20.04.*|focal) ubuntuDigital=20.04; finalDIST=focal ;;
-			22.04|22.04.*|jammy) ubuntuDigital=22.04; finalDIST=jammy ;;
-			24.04|24.04.*|noble) ubuntuDigital=24.04; finalDIST=noble ;;
-			26.04|26.04.*|resolute) ubuntuDigital=26.04; finalDIST=resolute ;;
-			*)
-				if [[ -z "$tmpURL" ]]; then
-					echo 'Select a supported Ubuntu LTS release or supply its raw disk image with --image.' >&2
-					exit 1
-				fi
-				ubuntuDigital=24.04
-				;;
-		esac
+		ubuntuDIST="$(echo "$finalDIST" | sed -r 's/(.*)/\L\1/')"
+		UbuntuDistNum=$(echo "$ubuntuDIST" | cut -d'.' -f1)
+		echo "$ubuntuDIST" | grep -q '[0-9]'
+		[[ $? -eq '0' ]] && {
+			ubuntuDigital="$(echo "$ubuntuDIST" | grep -o '[\.0-9]\{1,\}' | sed -n '1h;1!H;$g;s/\n//g;$p')"
+			ubuntuDigital1=$(echo "$ubuntuDigital" | cut -d'.' -f1)
+			ubuntuDigital2=$(echo "$ubuntuDigital" | cut -d'.' -f2)
+			if [[ "$ubuntuDigital1" -le "19" || "$ubuntuDigital1" -ge "25" || $((${ubuntuDigital1} % 2)) = 1 ]] || [[ "$ubuntuDigital2" != "04" ]]; then
+				echo -ne "\n[${red}Error${plain}] The dists version not found, Please check it! \n'"
+				exit 1
+			fi
+			[[ -n $ubuntuDigital ]] && {
+				# [[ "$ubuntuDigital" == '12.04' ]] && finalDIST='precise'
+				# [[ "$ubuntuDigital" == '14.04' ]] && finalDIST='trusty'
+				# [[ "$ubuntuDigital" == '16.04' ]] && finalDIST='xenial'
+				# [[ "$ubuntuDigital" == '18.04' ]] && finalDIST='bionic'
+				[[ "$ubuntuDigital" == '20.04' ]] && finalDIST='focal'
+				# Ubuntu 22.04 and future versions started to using "Cloud-init" to replace legacy "d-i(Debian installer)" which is designed to support network installation of Debian like system.
+				# "Cloud-init" make a high hardware requirements of the server, one requirement must be demanded is CPU virtualization support.
+				# Many vps which are virtualizated by a physical machine, despite parent machine support virtualization, but sub-servers don't support.
+				# Because Ubuntu 22.04 and future version removed critical file of "initrd.gz" and "linux" which are critical files to implement "d-i".
+				# For example, the official of Ubuntu 22.04(jammy) mirror site doesn't provide any related files to download, the following is here:
+				# http://archive.ubuntu.com/ubuntu/dists/jammy/main/installer-amd64/current/legacy-images/
+				# So we have no possibility to accomplish Ubuntu network installation in future.
+				# Canonical.inc is son of a bitch, they change back and forth, pood and pee everywhere.
+				# More discussions: https://discourse.ubuntu.com/t/netbooting-the-live-server-installer/14510/18
+				[[ "$ubuntuDigital" == '22.04' ]] && finalDIST='jammy'
+				[[ "$ubuntuDigital" == '24.04' ]] && finalDIST='noble'
+				# Ubuntu releases reference: https://wiki.ubuntu.com/Releases/
+			}
+		}
 		if [[ "$VER" == "x86_64" ]] || [[ "$VER" == "x86-64" ]]; then
 			ubuntuArchitecture="amd64"
 		elif [[ "$VER" == "aarch64" ]]; then
 			ubuntuArchitecture="arm64"
 		fi
-		if [[ -z "$ubuntuArchitecture" ]]; then
-			echo 'Ubuntu images require amd64 or arm64.' >&2
-			exit 1
-		fi
-		if [[ -n "$tmpURL" ]]; then
-			verifyUrlValidationOfDdImages "$tmpURL"
-		elif [[ "$ubuntuDigital" == 26.04 ]]; then
-			if [[ "${TotalMem:-0}" -lt 2000 ]]; then
-				echo 'The official Ubuntu 26.04 image requires at least 2 GB RAM for staging. Supply a prepared raw disk image with --image for lower-memory machines.' >&2
-				exit 1
-			fi
-			ubuntuImageBase='https://cloud-images.ubuntu.com/releases/26.04/release'
-			ubuntuImageFile="ubuntu-26.04-server-cloudimg-${ubuntuArchitecture}.img"
-			ubuntuImageSums=$(curl -fsSL --proto '=https' --proto-redir '=https' --connect-timeout 8 --max-time 30 "$ubuntuImageBase/SHA256SUMS") || exit 1
-			ubuntuImageSha=$(printf '%s\n' "$ubuntuImageSums" | awk -v f="$ubuntuImageFile" '$2 == f || $2 == "*" f {print $1}')
-			if [[ ! "$ubuntuImageSha" =~ ^[a-fA-F0-9]{64}$ ]]; then
-				echo 'No unique SHA-256 digest was found for the Ubuntu image.' >&2
-				exit 1
-			fi
-			DDURL="$ubuntuImageBase/$ubuntuImageFile"
-			curl -fsSIL --proto '=https' --proto-redir '=https' --connect-timeout 8 --max-time 30 "$DDURL" >/dev/null || exit 1
-			installnetUbuntuFormat=qcow2
+		if [[ "$tmpURL" == "" ]]; then
+			tmpURL="https://cloud-images.a.disk.re/$targetRelese/"
+			setFileType="xz"
+			packageName="$finalDIST-server-cloudimg-$ubuntuArchitecture"
+			verifyUrlValidationOfDdImages "$tmpURL$packageName.$setFileType"
 		else
-			setFileType=xz
-			verifyUrlValidationOfDdImages "https://cloud-images.a.disk.re/Ubuntu/$finalDIST-server-cloudimg-$ubuntuArchitecture.xz"
+			verifyUrlValidationOfDdImages "$tmpURL"
 		fi
 		ReleaseName="$targetRelese $finalDIST $ubuntuArchitecture"
 	elif [[ "$targetRelese" == 'AlmaLinux' || "$targetRelese" == 'Rocky' ]]; then
@@ -4346,12 +4583,7 @@ if [[ "$ddMode" == '1' ]]; then
 		fi
 		ReleaseName="$targetRelese $RedHatSeries $rhelArchitecture"
 	elif [[ "$targetRelese" == 'Windows' ]]; then
-		# If the range of IPv4 address is too narrow, it will cause IPv4 address and subnet are added with a fatal by using "CMD(*.bat script)" of
-		# "wmic nicconfig where ipenabled=true call enablestatic(%staticip%),(%subnetmask%)" on newly installed Windows OS.
-		[[ "$actualIp4Prefix" -gt "24" ]] && {
-			actualIp4Prefix="24"
-			actualIp4Subnet=$(netmask "$actualIp4Prefix")
-		}
+		# Preserve the assigned IPv4 prefix, including /25 through /32.
 		if [[ -z "$tmpURL" ]]; then
 			tmpURL="https://dl.lamp.sh/vhd"
 			[[ $(echo "$finalDIST" | grep -i "server") ]] && tmpFinalDIST=$(echo $finalDIST | awk -F ' |-|_' '{print $2}')
@@ -4381,6 +4613,8 @@ if [[ "$ddMode" == '1' ]]; then
 					[[ "$targetLang" == 'en' ]] && tmpURL="$tmpURL/tiny"${tmpFinalDIST}"_23h2.xz" || tmpURL="$tmpURL/"${tmpTargetLang}"_windows"${tmpFinalDIST}"_22h2.xz"
 					showFinalDIST="$tmpFinalDIST Pro for Workstations"
 				}
+			else
+				die 'No built-in image for this Windows version.'
 			fi
 			if [[ "$EfiSupport" == "enabled" ]]; then
 				[[ "$tmpFinalDIST" == "10" ]] && tmpURL=$(echo $tmpURL | sed 's/windows/win/g')
@@ -4445,7 +4679,7 @@ fi
 
 echo -ne "\n${aoiBlue}# Installation Starting${plain}\n"
 
-[[ "$ddMode" == '1' ]] && echo -ne "\n${blue}Overwriting Packaged Image Mode${plain} Target System [${yellow}$ReleaseName${plain}]\n$DDURL\n"
+[[ "$ddMode" == '1' ]] && echo -ne "\n${blue}Overwriting Packaged Image Mode${plain} Target System [${yellow}$ReleaseName${plain}]\n${DDURL%%\?*}\n"
 
 if [[ "$linux_relese" == 'centos' ]]; then
 	if [[ "$DIST" != "$UNVER" ]]; then
@@ -4457,16 +4691,35 @@ if [[ "$linux_relese" == 'centos' ]]; then
 	fi
 fi
 [[ "$setNetbootXyz" == "0" ]] && echo -ne "\n[${yellow}$Relese${plain}] [${yellow}$DIST${plain}] [${yellow}$VER${plain}] Downloading...\n" || echo -ne "\n[${yellow}netboot.xyz${plain}] Downloading...\n"
+bootWork=$(mktemp -d /tmp/installnet.XXXXXXXX) || die 'Cannot prepare temporary directory.'
 
 if [[ "$setNetbootXyz" == "1" ]]; then
-	if ! installnetPrepareNetboot; then
-		printf '%s\n' 'netboot.xyz preparation failed.' >&2
+	[[ "$VER" == "x86_64" || "$VER" == "amd64" ]] && apt install grub-imageboot -y
+	if [[ "$EfiSupport" == "enabled" ]] || [[ "$VER" == "aarch64" || "$VER" == "arm64" ]]; then
+		echo -ne "\n[${red}Error${plain}] Netbootxyz doesn't support $VER architecture!\n"
+		bash $0 error
 		exit 1
 	fi
-	if [[ "$loaderMode" == "0" ]]; then
-		printf '%s\n' 'netboot.xyz is prepared. Reboot when ready.'
+	# NetbootXYZ set to boot from an existing Linux installation using GRUB
+	# Reference: https://netboot.xyz/docs/booting/grub
+	if [[ "$IsCN" == "cn" ]]; then
+		NetbootXyzUrl="https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/RedHat/NetbootXyz/netboot.xyz.iso"
+		NetbootXyzGrub="https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/RedHat/NetbootXyz/60_grub-imageboot"
+	else
+		NetbootXyzUrl="https://boot.netboot.xyz/ipxe/netboot.xyz.iso"
+		NetbootXyzGrub="https://raw.githubusercontent.com/formorer/grub-imageboot/master/bin/60_grub-imageboot"
 	fi
-	exit 0
+	[[ ! -d "/boot/images/" ]] && mkdir /boot/images/
+	rm -rf /boot/images/netboot.xyz.iso
+	echo -ne "[${yellow}Mirror${plain}] $NetbootXyzUrl\n"
+	wget --no-check-certificate -qO '/boot/images/netboot.xyz.iso' "$NetbootXyzUrl"
+	[[ ! -f "/etc/grub.d/60_grub-imageboot" ]] && wget --no-check-certificate -qO '/etc/grub.d/60_grub-imageboot' "$NetbootXyzGrub"
+	chmod 755 /etc/grub.d/60_grub-imageboot
+	[[ ! -z "$GRUBTYPE" && "$GRUBTYPE" == "isGrub2" ]] && {
+		rm -rf /boot/memdisk
+		cp /usr/share/syslinux/memdisk /boot/memdisk
+		ln -s /usr/share/grub/grub-mkconfig_lib /usr/lib/grub/grub-mkconfig_lib
+	}
 elif [[ "$linux_relese" == 'debian' ]] || [[ "$linux_relese" == 'ubuntu' ]] || [[ "$linux_relese" == 'kali' ]]; then
 	[ "$DIST" == "focal" ] && legacy="legacy-" || legacy=""
 	InitrdUrl="${LinuxMirror}/dists/${DIST}/main/installer-${VER}/current/${legacy}images/netboot/${linux_relese}-installer/${VER}/initrd.gz"
@@ -4476,9 +4729,9 @@ elif [[ "$linux_relese" == 'debian' ]] || [[ "$linux_relese" == 'ubuntu' ]] || [
 		VmLinuzUrl="${LinuxMirror}/dists/${DIST}/main/installer-${VER}/current/images/netboot/debian-installer/${VER}/linux"
 	}
 	echo -ne "[${yellow}Mirror${plain}] $InitrdUrl\n\t $VmLinuzUrl\n"
-	wget --tries=2 --timeout=30 -qO '/tmp/initrd.img' "$InitrdUrl"
+	wget -qO "$bootWork/initrd.img" "$InitrdUrl"
 	[[ $? -ne '0' ]] && echo -ne "\n[${red}Error${plain}] Download 'initrd.img' for ${yellow}$linux_relese${plain} failed! \n" && exit 1
-	wget --tries=2 --timeout=30 -qO '/tmp/vmlinuz' "$VmLinuzUrl"
+	wget -qO "$bootWork/vmlinuz" "$VmLinuzUrl"
 	[[ $? -ne '0' ]] && echo -ne "\n[${red}Error${plain}] Download 'vmlinuz' for ${yellow}$linux_relese${plain} failed! \n" && exit 1
 	MirrorHost="$(echo "$LinuxMirror" | awk -F'://|/' '{print $2}')"
 	MirrorFolder="$(echo "$LinuxMirror" | awk -F''${MirrorHost}'' '{print $2}')/"
@@ -4488,33 +4741,33 @@ elif [[ "$linux_relese" == 'alpinelinux' ]]; then
 	VmLinuzUrl="${LinuxMirror}/${DIST}/releases/${VER}/netboot/${VmLinuzName}"
 	ModLoopUrl="${LinuxMirror}/${DIST}/releases/${VER}/netboot/${ModLoopName}"
 	echo -ne "[${yellow}Mirror${plain}] $InitrdUrl\n\t $VmLinuzUrl\n"
-	wget --tries=2 --timeout=30 -qO '/tmp/initrd.img' "$InitrdUrl"
+	wget -qO "$bootWork/initrd.img" "$InitrdUrl"
 	[[ $? -ne '0' ]] && echo -ne "\n[${red}Error${plain}] Download '$InitrdName' for ${yellow}$linux_relese${plain} failed! \n" && exit 1
-	wget --tries=2 --timeout=30 -qO '/tmp/vmlinuz' "$VmLinuzUrl"
+	wget -qO "$bootWork/vmlinuz" "$VmLinuzUrl"
 	[[ $? -ne '0' ]] && echo -ne "\n[${red}Error${plain}] Download '$VmLinuzName' for ${yellow}$linux_relese${plain} failed! \n" && exit 1
 elif [[ "$linux_relese" == 'centos' ]] && [[ "$RedHatSeries" -le "7" ]]; then
 	InitrdUrl="${LinuxMirror}/${DIST}/os/${VER}/images/pxeboot/initrd.img"
 	VmLinuzUrl="${LinuxMirror}/${DIST}/os/${VER}/images/pxeboot/vmlinuz"
 	echo -ne "[${yellow}Mirror${plain}] $InitrdUrl\n\t $VmLinuzUrl\n"
-	wget --tries=2 --timeout=30 -qO '/tmp/initrd.img' "$InitrdUrl"
+	wget -qO "$bootWork/initrd.img" "$InitrdUrl"
 	[[ $? -ne '0' ]] && echo -ne "\n[${red}Error${plain}] Download 'initrd.img' for ${yellow}$linux_relese${plain} failed! \n" && exit 1
-	wget --tries=2 --timeout=30 -qO '/tmp/vmlinuz' "$VmLinuzUrl"
+	wget -qO "$bootWork/vmlinuz" "$VmLinuzUrl"
 	[[ $? -ne '0' ]] && echo -ne "\n[${red}Error${plain}] Download 'vmlinuz' for ${yellow}$linux_relese${plain} failed! \n" && exit 1
 elif [[ "$linux_relese" == 'centos' && "$RedHatSeries" -ge "8" ]] || [[ "$linux_relese" == 'rockylinux' ]] || [[ "$linux_relese" == 'almalinux' ]]; then
 	InitrdUrl="${LinuxMirror}/${DIST}/BaseOS/${VER}/os/images/pxeboot/initrd.img"
 	VmLinuzUrl="${LinuxMirror}/${DIST}/BaseOS/${VER}/os/images/pxeboot/vmlinuz"
 	echo -ne "[${yellow}Mirror${plain}] $InitrdUrl\n\t $VmLinuzUrl\n"
-	wget --tries=2 --timeout=30 -qO '/tmp/initrd.img' "$InitrdUrl"
+	wget -qO "$bootWork/initrd.img" "$InitrdUrl"
 	[[ $? -ne '0' ]] && echo -ne "\n[${red}Error${plain}] Download 'initrd.img' for ${yellow}$linux_relese${plain} failed! \n" && exit 1
-	wget --tries=2 --timeout=30 -qO '/tmp/vmlinuz' "$VmLinuzUrl"
+	wget -qO "$bootWork/vmlinuz" "$VmLinuzUrl"
 	[[ $? -ne '0' ]] && echo -ne "\n[${red}Error${plain}] Download 'vmlinuz' for ${yellow}$linux_relese${plain} failed! \n" && exit 1
 elif [[ "$linux_relese" == 'fedora' ]]; then
 	InitrdUrl="${LinuxMirror}/releases/${DIST}/Server/${VER}/os/images/pxeboot/initrd.img"
 	VmLinuzUrl="${LinuxMirror}/releases/${DIST}/Server/${VER}/os/images/pxeboot/vmlinuz"
 	echo -ne "[${yellow}Mirror${plain}] $InitrdUrl\n\t $VmLinuzUrl\n"
-	wget --tries=2 --timeout=30 -qO '/tmp/initrd.img' "$InitrdUrl"
+	wget -qO "$bootWork/initrd.img" "$InitrdUrl"
 	[[ $? -ne '0' ]] && echo -ne "\n[${red}Error${plain}] Download 'initrd.img' for ${yellow}$linux_relese${plain} failed! \n" && exit 1
-	wget --tries=2 --timeout=30 -qO '/tmp/vmlinuz' "$VmLinuzUrl"
+	wget -qO "$bootWork/vmlinuz" "$VmLinuzUrl"
 	[[ $? -ne '0' ]] && echo -ne "\n[${red}Error${plain}] Download 'vmlinuz' for ${yellow}$linux_relese${plain} failed! \n" && exit 1
 else
 	bash $0 error
@@ -4531,8 +4784,8 @@ if [[ "$IncFirmware" == '1' ]]; then
 			[[ $? -ne '0' ]] && echo -ne "\n[${red}Error${plain}] Download firmware for ${red}$linux_relese${plain} failed! \n" && exit 1
 		fi
 		if [[ "$ddMode" == '1' ]]; then
-			vKernel_udeb=$(wget --no-check-certificate -qO- "http://$LinuxMirror/dists/$DIST/main/installer-$VER/current/images/udeb.list" | grep '^acpi-modules' | head -n1 | grep -o '[0-9]\{1,2\}.[0-9]\{1,2\}.[0-9]\{1,2\}-[0-9]\{1,2\}' | head -n1)
-			[[ -z "vKernel_udeb" ]] && vKernel_udeb="6.1.0-11"
+			vKernel_udeb=$(wget --no-check-certificate -qO- "$LinuxMirror/dists/$DIST/main/installer-$VER/current/images/udeb.list" | grep '^acpi-modules' | head -n1 | grep -o '[0-9]\{1,2\}.[0-9]\{1,2\}.[0-9]\{1,2\}-[0-9]\{1,2\}' | head -n1)
+			[[ -z "$vKernel_udeb" ]] && vKernel_udeb="6.1.0-11"
 		fi
 	elif [[ "$linux_relese" == 'kali' ]]; then
 		if [[ "$IsCN" == "cn" ]]; then
@@ -4552,13 +4805,8 @@ if [[ "$IncFirmware" == '1' ]]; then
 	fi
 fi
 
-# Resize "/tmp" to avoid too low space to contain netboot kernel, base measure is "MB".
-tmpDirAvail=$(df -TBM | grep "/tmp\|/dev/shm" | head -n 1 | awk '{print $5}' | tr -cd "[0-9]")
-[[ "$tmpDirAvail" -lt "1024" ]] && mount -o remount,size=1G,noexec,nosuid,nodev,noatime tmpfs /tmp 2>/dev/null
-
-[[ -d /tmp/boot ]] && rm -rf /tmp/boot
-mkdir -p /tmp/boot
-cd /tmp/boot
+if [[ $setNetbootXyz == 0 ]]; then
+mkdir -m 700 "$bootWork/boot" && cd "$bootWork/boot" || die 'Cannot prepare initramfs directory.'
 
 if [[ "$linux_relese" == 'debian' ]] || [[ "$linux_relese" == 'ubuntu' ]] || [[ "$linux_relese" == 'kali' ]] || [[ "$linux_relese" == 'alpinelinux' ]]; then
 	COMPTYPE="gzip"
@@ -4575,7 +4823,7 @@ for COMP in $(echo -en 'gzip\nlzma\nxz'); do
 		else
 			NewIMG="initrd.img.$COMPTYPE"
 		fi
-		mv -f "/tmp/initrd.img" "/tmp/$NewIMG"
+		mv -f "${bootWork}/initrd.img" "${bootWork}/$NewIMG" || die 'Cannot stage initramfs.'
 		break
 	fi
 done
@@ -4583,39 +4831,40 @@ done
 [[ "$COMPTYPE" == 'lzma' ]] && UNCOMP='xz --format=lzma --decompress'
 [[ "$COMPTYPE" == 'xz' ]] && UNCOMP='xz --decompress'
 [[ "$COMPTYPE" == 'gzip' ]] && UNCOMP='gzip -d'
-if ! ( set -o pipefail; $UNCOMP <"/tmp/$NewIMG" | cpio --extract --make-directories --preserve-modification-time >/dev/null 2>&1 ); then
-    echo 'Unable to extract the installer initramfs.' >&2
-    exit 1
-fi
+(set -o pipefail; $UNCOMP <"${bootWork}/$NewIMG" | cpio --extract --make-directories --preserve-modification-time --no-absolute-filenames --quiet) || die 'Cannot unpack initramfs.'
 
 if [[ "$linux_relese" == 'debian' ]] || [[ "$linux_relese" == 'kali' ]] || [[ "$linux_relese" == 'ubuntu' ]]; then
 	DebianPreseedProcess
 	if [[ "$loaderMode" != "0" ]] && [[ "$setNet" == '0' ]]; then
-		sed -i '/netcfg\/disable_autoconfig/d' /tmp/boot/preseed.cfg
-		sed -i '/netcfg\/dhcp_options/d' /tmp/boot/preseed.cfg
-		sed -i '/netcfg\/get_.*/d' /tmp/boot/preseed.cfg
-		sed -i '/netcfg\/confirm_static/d' /tmp/boot/preseed.cfg
+		sed -i '/netcfg\/disable_autoconfig/d' "${bootWork}/boot/preseed.cfg"
+		sed -i '/netcfg\/dhcp_options/d' "${bootWork}/boot/preseed.cfg"
+		sed -i '/netcfg\/get_.*/d' "${bootWork}/boot/preseed.cfg"
+		sed -i '/netcfg\/confirm_static/d' "${bootWork}/boot/preseed.cfg"
+	fi
+	if [[ "$disksNum" -ge "2" ]] && [[ -n "$setRaid" ]]; then
+		sed -i 's/d-i partman\/early_command.*//g' "${bootWork}/boot/preseed.cfg"
+		sed -ri "/d-i grub-installer\/bootdev.*/c\d-i grub-installer\/bootdev string $AllDisks" "${bootWork}/boot/preseed.cfg"
 	fi
 	# Debian 8 and former or Raid mode don't support xfs.
-	[[ "$DebianDistNum" -le "8" || -n "$setRaid" ]] && sed -i '/d-i\ partman\/default_filesystem string xfs/d' /tmp/boot/preseed.cfg
+	[[ "$DebianDistNum" -le "8" || -n "$setRaid" ]] && sed -i '/d-i\ partman\/default_filesystem string xfs/d' "${bootWork}/boot/preseed.cfg"
 	if [[ "$linux_relese" == 'debian' ]] || [[ "$linux_relese" == 'kali' ]]; then
-		sed -i '/user-setup\/allow-password-weak/d' /tmp/boot/preseed.cfg
-		sed -i '/user-setup\/encrypt-home/d' /tmp/boot/preseed.cfg
-		sed -i '/pkgsel\/update-policy/d' /tmp/boot/preseed.cfg
-		sed -i 's/umount\ \/media.*true\;\ //g' /tmp/boot/preseed.cfg
+		sed -i '/user-setup\/allow-password-weak/d' "${bootWork}/boot/preseed.cfg"
+		sed -i '/user-setup\/encrypt-home/d' "${bootWork}/boot/preseed.cfg"
+		sed -i '/pkgsel\/update-policy/d' "${bootWork}/boot/preseed.cfg"
+		sed -i 's/umount\ \/media.*true\;\ //g' "${bootWork}/boot/preseed.cfg"
 		[[ -f '/tmp/firmware.cpio.gz' ]] && gzip -d </tmp/firmware.cpio.gz | cpio --extract --verbose --make-directories --no-absolute-filenames >>/dev/null 2>&1
 		# Uncompressed hardware drivers size of Kali firmware non-free such as "firmware-nonfree_20230210.orig.tar.xz" is almost 800MB,
 		# if the physical memory of server is below 3GB, I suggested that not load parameter "-firmware".
 		[[ -f '/tmp/kali_firmware.tar.xz' ]] && {
 			tar -Jxvf '/tmp/kali_firmware.tar.xz' -C /tmp/
-			mv /tmp/$decompressedKaliFirmwareDir/* '/tmp/boot/lib/firmware/'
+			mv /tmp/$decompressedKaliFirmwareDir/* "${bootWork}/boot/lib/firmware/"
 		}
 	fi
 	# Ubuntu 20.04 and below does't support xfs, force grub-efi installation to the removable media path may cause grub install failed, low memory mode.
 	if [[ "$linux_relese" == 'ubuntu' ]]; then
-		sed -i '/d-i\ partman\/default_filesystem string xfs/d' /tmp/boot/preseed.cfg
-		sed -i '/d-i\ grub-installer\/force-efi-extra-removable/d' /tmp/boot/preseed.cfg
-		sed -i '/d-i\ lowmem\/low note/d' /tmp/boot/preseed.cfg
+		sed -i '/d-i\ partman\/default_filesystem string xfs/d' "${bootWork}/boot/preseed.cfg"
+		sed -i '/d-i\ grub-installer\/force-efi-extra-removable/d' "${bootWork}/boot/preseed.cfg"
+		sed -i '/d-i\ lowmem\/low note/d' "${bootWork}/boot/preseed.cfg"
 	fi
 	# Kali preseed.cfg reference:
 	# https://github.com/iesplin/kali-preseed/blob/master/preseed/core-minimal.cfg
@@ -4623,82 +4872,73 @@ if [[ "$linux_relese" == 'debian' ]] || [[ "$linux_relese" == 'kali' ]] || [[ "$
 	# Kali metapackages reference:
 	# https://www.kali.org/docs/general-use/metapackages/
 	if [[ "$linux_relese" == 'kali' ]]; then
-		sed -i 's/first multiselect minimal/first multiselect standard/g' /tmp/boot/preseed.cfg
-		sed -i 's/upgrade select none/upgrade select full-upgrade/g' /tmp/boot/preseed.cfg
-		sed -i 's/include string openssh-server/include string kali-linux-core openssh-server/g' /tmp/boot/preseed.cfg
-		sed -i 's/d-i grub-installer\/with_other_os boolean true//g' /tmp/boot/preseed.cfg
+		sed -i 's/first multiselect minimal/first multiselect standard/g' "${bootWork}/boot/preseed.cfg"
+		sed -i 's/upgrade select none/upgrade select full-upgrade/g' "${bootWork}/boot/preseed.cfg"
+		sed -i 's/include string openssh-server/include string kali-linux-core openssh-server/g' "${bootWork}/boot/preseed.cfg"
+		sed -i 's/d-i grub-installer\/with_other_os boolean true//g' "${bootWork}/boot/preseed.cfg"
 	fi
 	# Disable get security updates for those versions of Debian which were 'EOL'(9 and former in 2023.07) and Kali.
 	if [[ "$linux_relese" == 'kali' ]]; then
-		sed -ri 's/services-select multiselect security, updates/services-select multiselect updates/g' /tmp/boot/preseed.cfg
-		sed -i '/d-i\ apt-setup\/security_host string/d' /tmp/boot/preseed.cfg
+		sed -ri 's/services-select multiselect security, updates/services-select multiselect updates/g' "${bootWork}/boot/preseed.cfg"
+		sed -i '/d-i\ apt-setup\/security_host string/d' "${bootWork}/boot/preseed.cfg"
 	elif [[ "$linux_relese" == 'debian' && "$DebianDistNum" -le "9" ]]; then
-		sed -ri 's/services-select multiselect security, updates/services-select multiselect/g' /tmp/boot/preseed.cfg
-		sed -ri 's/enable-source-repositories boolean true/enable-source-repositories boolean false/g' /tmp/boot/preseed.cfg
-		sed -i '/d-i\ apt-setup\/security_host string/d' /tmp/boot/preseed.cfg
+		sed -ri 's/services-select multiselect security, updates/services-select multiselect/g' "${bootWork}/boot/preseed.cfg"
+		sed -ri 's/enable-source-repositories boolean true/enable-source-repositories boolean false/g' "${bootWork}/boot/preseed.cfg"
+		sed -i '/d-i\ apt-setup\/security_host string/d' "${bootWork}/boot/preseed.cfg"
 	fi
 	# Static network environment doesn't support ntp clock setup.
 	if [[ "$Network4Config" == "isStatic" ]] || [[ "$Network6Config" == "isStatic" ]]; then
-		sed -i 's/ntp boolean true/ntp boolean false/g' /tmp/boot/preseed.cfg
-		sed -i '/d-i\ clock-setup\/ntp-server string ntp.nict.jp/d' /tmp/boot/preseed.cfg
+		sed -i 's/ntp boolean true/ntp boolean false/g' "${bootWork}/boot/preseed.cfg"
+		sed -i '/d-i\ clock-setup\/ntp-server string ntp.nict.jp/d' "${bootWork}/boot/preseed.cfg"
 	fi
 	# If network adapter is not redirected, delete this setting to new system.
-	[[ "$setInterfaceName" == "0" ]] && sed -i 's/net.ifnames=0 biosdevname=0//g' /tmp/boot/preseed.cfg
+	[[ "$setInterfaceName" == "0" ]] && sed -i 's/net.ifnames=0 biosdevname=0//g' "${bootWork}/boot/preseed.cfg"
 	# If user not setting disable IPv6 or network is IPv6 or bio-stack, "ipv6.disable=1" should be deleted.
-	[[ "$setIPv6" == "1" ]] && sed -i 's/ipv6.disable=1//g' /tmp/boot/preseed.cfg
+	[[ "$setIPv6" == "1" ]] && sed -i 's/ipv6.disable=1//g' "${bootWork}/boot/preseed.cfg"
 
 	[[ "$ddMode" == '1' ]] && {
 		WinNoDHCP() {
-			echo -ne "for\0040\0057f\0040\0042tokens\00753\0052\0042\0040\0045\0045i\0040in\0040\0050\0047netsh\0040interface\0040show\0040interface\0040\0136\0174more\0040\00533\0040\0136\0174findstr\0040\0057I\0040\0057R\0040\0042本地\0056\0052\0040以太\0056\0052\0040Local\0056\0052\0040Ethernet\0042\0047\0051\0040do\0040\0050set\0040EthName\0075\0045\0045j\0051\r\nnetsh\0040\0055c\0040interface\0040ip\0040set\0040address\0040name\0075\0042\0045EthName\0045\0042\0040source\0075static\0040address\0075$IPv4\0040mask\0075$MASK\0040gateway\0075$GATE\r\nnetsh\0040\0055c\0040interface\0040ip\0040add\0040dnsservers\0040name\0075\0042\0045EthName\0045\0042\0040address\00758\00568\00568\00568\0040index\00751\0040validate\0075no\r\n\r\n" >>'/tmp/boot/net.tmp'
+			echo -ne "for\0040\0057f\0040\0042tokens\00753\0052\0042\0040\0045\0045i\0040in\0040\0050\0047netsh\0040interface\0040show\0040interface\0040\0136\0174more\0040\00533\0040\0136\0174findstr\0040\0057I\0040\0057R\0040\0042本地\0056\0052\0040以太\0056\0052\0040Local\0056\0052\0040Ethernet\0042\0047\0051\0040do\0040\0050set\0040EthName\0075\0045\0045j\0051\r\nnetsh\0040\0055c\0040interface\0040ip\0040set\0040address\0040name\0075\0042\0045EthName\0045\0042\0040source\0075static\0040address\0075$IPv4\0040mask\0075$MASK\0040gateway\0075$GATE\r\nnetsh\0040\0055c\0040interface\0040ip\0040add\0040dnsservers\0040name\0075\0042\0045EthName\0045\0042\0040address\00758\00568\00568\00568\0040index\00751\0040validate\0075no\r\n\r\n" >>"${bootWork}/boot/net.tmp"
 		}
 		WinRDP() {
-			echo -ne "netsh\0040firewall\0040set\0040portopening\0040protocol\0075ALL\0040port\0075$WinRemote\0040name\0075RDP\0040mode\0075ENABLE\0040scope\0075ALL\0040profile\0075ALL\r\nnetsh\0040firewall\0040set\0040portopening\0040protocol\0075ALL\0040port\0075$WinRemote\0040name\0075RDP\0040mode\0075ENABLE\0040scope\0075ALL\0040profile\0075CURRENT\r\nreg\0040add\0040\0042HKLM\0134SYSTEM\0134CurrentControlSet\0134Control\0134Network\0134NewNetworkWindowOff\0042\0040\0057f\r\nreg\0040add\0040\0042HKLM\0134SYSTEM\0134CurrentControlSet\0134Control\0134Terminal\0040Server\0042\0040\0057v\0040fDenyTSConnections\0040\0057t\0040reg\0137dword\0040\0057d\00400\0040\0057f\r\nreg\0040add\0040\0042HKLM\0134SYSTEM\0134CurrentControlSet\0134Control\0134Terminal\0040Server\0134Wds\0134rdpwd\0134Tds\0134tcp\0042\0040\0057v\0040PortNumber\0040\0057t\0040reg\0137dword\0040\0057d\0040$WinRemote\0040\0057f\r\nreg\0040add\0040\0042HKLM\0134SYSTEM\0134CurrentControlSet\0134Control\0134Terminal\0040Server\0134WinStations\0134RDP\0055Tcp\0042\0040\0057v\0040PortNumber\0040\0057t\0040reg\0137dword\0040\0057d\0040$WinRemote\0040\0057f\r\nreg\0040add\0040\0042HKLM\0134SYSTEM\0134CurrentControlSet\0134Control\0134Terminal\0040Server\0134WinStations\0134RDP\0055Tcp\0042\0040\0057v\0040UserAuthentication\0040\0057t\0040reg\0137dword\0040\0057d\00400\0040\0057f\r\nFOR\0040\0057F\0040\0042tokens\00752\0040delims\0075\0072\0042\0040\0045\0045i\0040in\0040\0050\0047SC\0040QUERYEX\0040TermService\0040\0136\0174FINDSTR\0040\0057I\0040\0042PID\0042\0047\0051\0040do\0040TASKKILL\0040\0057F\0040\0057PID\0040\0045\0045i\r\nFOR\0040\0057F\0040\0042tokens\00752\0040delims\0075\0072\0042\0040\0045\0045i\0040in\0040\0050\0047SC\0040QUERYEX\0040UmRdpService\0040\0136\0174FINDSTR\0040\0057I\0040\0042PID\0042\0047\0051\0040do\0040TASKKILL\0040\0057F\0040\0057PID\0040\0045\0045i\r\nSC\0040START\0040TermService\r\n\r\n" >>'/tmp/boot/net.tmp'
+			echo -ne "netsh\0040firewall\0040set\0040portopening\0040protocol\0075ALL\0040port\0075$WinRemote\0040name\0075RDP\0040mode\0075ENABLE\0040scope\0075ALL\0040profile\0075ALL\r\nnetsh\0040firewall\0040set\0040portopening\0040protocol\0075ALL\0040port\0075$WinRemote\0040name\0075RDP\0040mode\0075ENABLE\0040scope\0075ALL\0040profile\0075CURRENT\r\nreg\0040add\0040\0042HKLM\0134SYSTEM\0134CurrentControlSet\0134Control\0134Network\0134NewNetworkWindowOff\0042\0040\0057f\r\nreg\0040add\0040\0042HKLM\0134SYSTEM\0134CurrentControlSet\0134Control\0134Terminal\0040Server\0042\0040\0057v\0040fDenyTSConnections\0040\0057t\0040reg\0137dword\0040\0057d\00400\0040\0057f\r\nreg\0040add\0040\0042HKLM\0134SYSTEM\0134CurrentControlSet\0134Control\0134Terminal\0040Server\0134Wds\0134rdpwd\0134Tds\0134tcp\0042\0040\0057v\0040PortNumber\0040\0057t\0040reg\0137dword\0040\0057d\0040$WinRemote\0040\0057f\r\nreg\0040add\0040\0042HKLM\0134SYSTEM\0134CurrentControlSet\0134Control\0134Terminal\0040Server\0134WinStations\0134RDP\0055Tcp\0042\0040\0057v\0040PortNumber\0040\0057t\0040reg\0137dword\0040\0057d\0040$WinRemote\0040\0057f\r\nreg\0040add\0040\0042HKLM\0134SYSTEM\0134CurrentControlSet\0134Control\0134Terminal\0040Server\0134WinStations\0134RDP\0055Tcp\0042\0040\0057v\0040UserAuthentication\0040\0057t\0040reg\0137dword\0040\0057d\00400\0040\0057f\r\nFOR\0040\0057F\0040\0042tokens\00752\0040delims\0075\0072\0042\0040\0045\0045i\0040in\0040\0050\0047SC\0040QUERYEX\0040TermService\0040\0136\0174FINDSTR\0040\0057I\0040\0042PID\0042\0047\0051\0040do\0040TASKKILL\0040\0057F\0040\0057PID\0040\0045\0045i\r\nFOR\0040\0057F\0040\0042tokens\00752\0040delims\0075\0072\0042\0040\0045\0045i\0040in\0040\0050\0047SC\0040QUERYEX\0040UmRdpService\0040\0136\0174FINDSTR\0040\0057I\0040\0042PID\0042\0047\0051\0040do\0040TASKKILL\0040\0057F\0040\0057PID\0040\0045\0045i\r\nSC\0040START\0040TermService\r\n\r\n" >>"${bootWork}/boot/net.tmp"
 		}
-		echo -ne "\0100ECHO\0040OFF\r\n\r\ncd\0056\0076\0045WINDIR\0045\0134GetAdmin\r\nif\0040exist\0040\0045WINDIR\0045\0134GetAdmin\0040\0050del\0040\0057f\0040\0057q\0040\0042\0045WINDIR\0045\0134GetAdmin\0042\0051\0040else\0040\0050\r\necho\0040CreateObject\0136\0050\0042Shell\0056Application\0042\0136\0051\0056ShellExecute\0040\0042\0045\0176s0\0042\0054\0040\0042\0045\0052\0042\0054\0040\0042\0042\0054\0040\0042runas\0042\0054\00401\0040\0076\0076\0040\0042\0045temp\0045\0134Admin\0056vbs\0042\r\n\0042\0045temp\0045\0134Admin\0056vbs\0042\r\ndel\0040\0057f\0040\0057q\0040\0042\0045temp\0045\0134Admin\0056vbs\0042\r\nexit\0040\0057b\00402\0051\r\n\r\n" >'/tmp/boot/net.tmp'
+		echo -ne "\0100ECHO\0040OFF\r\n\r\ncd\0056\0076\0045WINDIR\0045\0134GetAdmin\r\nif\0040exist\0040\0045WINDIR\0045\0134GetAdmin\0040\0050del\0040\0057f\0040\0057q\0040\0042\0045WINDIR\0045\0134GetAdmin\0042\0051\0040else\0040\0050\r\necho\0040CreateObject\0136\0050\0042Shell\0056Application\0042\0136\0051\0056ShellExecute\0040\0042\0045\0176s0\0042\0054\0040\0042\0045\0052\0042\0054\0040\0042\0042\0054\0040\0042runas\0042\0054\00401\0040\0076\0076\0040\0042\0045temp\0045\0134Admin\0056vbs\0042\r\n\0042\0045temp\0045\0134Admin\0056vbs\0042\r\ndel\0040\0057f\0040\0057q\0040\0042\0045temp\0045\0134Admin\0056vbs\0042\r\nexit\0040\0057b\00402\0051\r\n\r\n" >"${bootWork}/boot/net.tmp"
 		[[ "$setNet" == '1' ]] && WinNoDHCP
 		[[ "$setNet" == '0' ]] && [[ "$AutoNet" == '0' ]] && WinNoDHCP
 		[[ "$setRDP" == '1' ]] && [[ -n "$WinRemote" ]] && WinRDP
-		echo -ne "ECHO\0040SELECT\0040VOLUME\0075\0045\0045SystemDrive\0045\0045\0040\0076\0040\0042\0045SystemDrive\0045\0134diskpart\0056extend\0042\r\nECHO\0040EXTEND\0040\0076\0076\0040\0042\0045SystemDrive\0045\0134diskpart\0056extend\0042\r\nSTART\0040/WAIT\0040DISKPART\0040\0057S\0040\0042\0045SystemDrive\0045\0134diskpart\0056extend\0042\r\nDEL\0040\0057f\0040\0057q\0040\0042\0045SystemDrive\0045\0134diskpart\0056extend\0042\r\n\r\n" >>'/tmp/boot/net.tmp'
-		echo -ne "cd\0040\0057d\0040\0042\0045ProgramData\0045\0057Microsoft\0057Windows\0057Start\0040Menu\0057Programs\0057Startup\0042\r\ndel\0040\0057f\0040\0057q\0040net\0056bat\r\n\r\n\r\n" >>'/tmp/boot/net.tmp'
-		iconv -f 'UTF-8' -t 'GBK' '/tmp/boot/net.tmp' -o '/tmp/boot/net.bat'
-		rm -rf '/tmp/boot/net.tmp'
+		echo -ne "ECHO\0040SELECT\0040VOLUME\0075\0045\0045SystemDrive\0045\0045\0040\0076\0040\0042\0045SystemDrive\0045\0134diskpart\0056extend\0042\r\nECHO\0040EXTEND\0040\0076\0076\0040\0042\0045SystemDrive\0045\0134diskpart\0056extend\0042\r\nSTART\0040/WAIT\0040DISKPART\0040\0057S\0040\0042\0045SystemDrive\0045\0134diskpart\0056extend\0042\r\nDEL\0040\0057f\0040\0057q\0040\0042\0045SystemDrive\0045\0134diskpart\0056extend\0042\r\n\r\n" >>"${bootWork}/boot/net.tmp"
+		echo -ne "cd\0040\0057d\0040\0042\0045ProgramData\0045\0057Microsoft\0057Windows\0057Start\0040Menu\0057Programs\0057Startup\0042\r\ndel\0040\0057f\0040\0057q\0040net\0056bat\r\n\r\n\r\n" >>"${bootWork}/boot/net.tmp"
+		iconv -f 'UTF-8' -t 'GBK' "${bootWork}/boot/net.tmp" -o "${bootWork}/boot/net.bat"
+		rm -rf "${bootWork}/boot/net.tmp"
 	}
-	[[ "$ddMode" == '0' ]] && {
-		sed -i '/anna-install/d' /tmp/boot/preseed.cfg
-	}
+	if [[ $ddMode == 0 ]]; then
+		sed -i '/anna-install/d' "${bootWork}/boot/preseed.cfg"
+	elif [[ $setAutoConfig == 1 ]]; then
+		# DD must never fall back to unattended repartitioning after a failed pipeline.
+		writeDebianDD || die 'Cannot build DD helper.'
+		grep -q '^d-i partman/early_command ' "${bootWork}/boot/preseed.cfg" || die 'Missing partitioning hook.'
+		sed -i '/^d-i partman\/early_command /,$d' "${bootWork}/boot/preseed.cfg" || die 'Cannot isolate DD mode.'
+		printf '%s\n' 'd-i partman/early_command string /bin/sh /installnet-dd; echo "DD stopped - inspect console; DO NOT reboot" >/dev/console; while :; do sleep 60; done' >>"${bootWork}/boot/preseed.cfg" || die 'Cannot set DD handler.'
+		grep -q '^d-i partman/early_command string /bin/sh /installnet-dd;' "${bootWork}/boot/preseed.cfg" || die 'Missing DD handler.'
+	fi
 	# Commands of "d-i preseed/early_command" in "preseed.cfg" can only appear at one time, otherwise if there are two or more "preseed/early_command" in one preseed,
 	# Debian installer can only execute one of them instead of running all of them because soft hack for irregular IPv4 configs and dd Windows will all using "preseed/early_command".
 	[[ "$BurnIrregularIpv4Status" == "1" ]] && {
-		sed -i '/early_command string anna-install/d' /tmp/boot/preseed.cfg
+		sed -i '/early_command string anna-install/d' "${bootWork}/boot/preseed.cfg"
 	}
 elif [[ "$linux_relese" == 'alpinelinux' ]]; then
 	alpineArchitecture="$VER"
-    if [[ "$setAutoConfig" == 1 ]]; then
-        mkdir -p /tmp/boot/usr/lib/installnet || exit 1
-        unpackInstallNetAlpinePayload /tmp/boot/usr/lib/installnet || exit 1
-    fi
 	# Enable IPv6
-	echo "ipv6" >>/tmp/boot/etc/modules
+	echo "ipv6" >>"${bootWork}/boot/etc/modules"
 	if [[ "$setAutoConfig" == "1" ]]; then
-		AlpineInitLineNum=$(grep -E -n '^exec (/bin/busybox )?switch_root' /tmp/boot/init | cut -d: -f1)
-		if [[ ! "$AlpineInitLineNum" =~ ^[1-9][0-9]*$ || "$AlpineInitLineNum" -le 1 ]]; then
-			echo 'Alpine initramfs no longer has the expected switch_root handoff.' >&2
-			exit 1
-		fi
-		AlpineInitLineNum=$((AlpineInitLineNum - 1))
-		payloadDir=/usr/lib/installnet
-		if [[ "$IsCN" == cn ]]; then
-			alpineDnsName=resolv_cn.conf
-			ubuntuMirror=mirrors.ustc.edu.cn
-			ubuntuPorts=mirrors.tuna.tsinghua.edu.cn
-			ubuntuSecurityMirror=mirrors.ustc.edu.cn
+		if [[ "$IsCN" == "cn" ]]; then
+			alpineInstallOrDdAdditionalFiles "https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/Alpine/alpineInit.sh" "https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/Alpine/network/resolv_cn.conf" "https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/Alpine/motd.sh" "mirrors.ustc.edu.cn" "mirrors.tuna.tsinghua.edu.cn" "https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/Ubuntu/ubuntuInit.sh" "https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/Windows/windowsInit.sh" "https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/Windows/SetupComplete.bat" "https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/RedHat/RHELinit.sh" "mirrors.ustc.edu.cn"
 		else
-			alpineDnsName=resolv.conf
-			ubuntuMirror=archive.ubuntu.com
-			ubuntuPorts=ports.ubuntu.com
-			ubuntuSecurityMirror=security.ubuntu.com
+			alpineInstallOrDdAdditionalFiles "https://raw.githubusercontent.com/leitbogioro/Tools/master/Linux_reinstall/Alpine/alpineInit.sh" "https://raw.githubusercontent.com/leitbogioro/Tools/master/Linux_reinstall/Alpine/network/resolv.conf" "https://raw.githubusercontent.com/leitbogioro/Tools/master/Linux_reinstall/Alpine/motd.sh" "archive.ubuntu.com" "ports.ubuntu.com" "https://raw.githubusercontent.com/leitbogioro/Tools/master/Linux_reinstall/Ubuntu/ubuntuInit.sh" "https://raw.githubusercontent.com/leitbogioro/Tools/master/Linux_reinstall/Windows/windowsInit.sh" "https://raw.githubusercontent.com/leitbogioro/Tools/master/Linux_reinstall/Windows/SetupComplete.bat" "https://raw.githubusercontent.com/leitbogioro/Tools/master/Linux_reinstall/RedHat/RHELinit.sh" "security.ubuntu.com"
+			# Reserved alternative mirror comes from gitlab.com of initial files for engineering, if you are not fascinated with debugging, don't uncomment with them!
+			# alpineInstallOrDdAdditionalFiles "https://gitlab.com/leitbogioro/Tools/-/raw/main/Linux_reinstall/Alpine/alpineInit.sh" "https://gitlab.com/leitbogioro/Tools/-/raw/main/Linux_reinstall/Alpine/network/resolv.conf" "https://gitlab.com/leitbogioro/Tools/-/raw/main/Linux_reinstall/Alpine/motd.sh" "archive.ubuntu.com" "ports.ubuntu.com" "https://gitlab.com/leitbogioro/Tools/-/raw/main/Linux_reinstall/Ubuntu/ubuntuInit.sh" "https://gitlab.com/leitbogioro/Tools/-/raw/main/Linux_reinstall/Windows/windowsInit.sh" "https://gitlab.com/leitbogioro/Tools/-/raw/main/Linux_reinstall/Windows/SetupComplete.bat" "https://gitlab.com/leitbogioro/Tools/-/raw/main/Linux_reinstall/RedHat/RHELinit.sh" "security.ubuntu.com"
 		fi
-		alpineInstallOrDdAdditionalFiles "$payloadDir/Alpine/alpineInit.sh" "$payloadDir/Alpine/network/$alpineDnsName" "$payloadDir/Alpine/motd.sh" "$ubuntuMirror" "$ubuntuPorts" "$payloadDir/Ubuntu/ubuntuInit.sh" "$payloadDir/Windows/windowsInit.sh" "$payloadDir/Windows/SetupComplete.bat" "$payloadDir/RedHat/RHELinit.sh" "$ubuntuSecurityMirror"
 		# Cloud init configurate documents and resources:
 		# Ubuntu cloud images:
 		# https://cloud-images.ubuntu.com/daily/server/
@@ -4716,15 +4956,15 @@ elif [[ "$linux_relese" == 'alpinelinux' ]]; then
 		# https://askubuntu.com/questions/1051655/convert-etc-network-interfaces-to-netplan
 		# disable cloud init service when next restart
 		# https://cloudinit.readthedocs.io/en/latest/howto/disable_cloud_init.html
-		alpineNetcfgMirrorCn="$payloadDir/Alpine/network/"
-		alpineNetcfgMirror="$payloadDir/Alpine/network/"
+		alpineNetcfgMirrorCn="https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/Alpine/network/"
+		alpineNetcfgMirror="https://raw.githubusercontent.com/leitbogioro/Tools/master/Linux_reinstall/Alpine/network/"
 		[[ "$targetRelese" == 'Ubuntu' ]] && {
-			ubuntuCloudinitMirrorCn="$payloadDir/Ubuntu/CloudInit/"
-			ubuntuCloudinitMirror="$payloadDir/Ubuntu/CloudInit/"
+			ubuntuCloudinitMirrorCn="https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/Ubuntu/CloudInit/"
+			ubuntuCloudinitMirror="https://raw.githubusercontent.com/leitbogioro/Tools/master/Linux_reinstall/Ubuntu/CloudInit/"
 		}
 		[[ "$targetRelese" == 'AlmaLinux' || "$targetRelese" == 'Rocky' ]] && {
-			rhelCloudinitMirrorCn="$payloadDir/RedHat/CloudInit/"
-			rhelCloudinitMirror="$payloadDir/RedHat/CloudInit/"
+			rhelCloudinitMirrorCn="https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/RedHat/CloudInit/"
+			rhelCloudinitMirror="https://raw.githubusercontent.com/leitbogioro/Tools/master/Linux_reinstall/RedHat/CloudInit/"
 		}
 		if [[ "$IPStackType" == "IPv4Stack" ]]; then
 			if [[ "$Network4Config" == "isDHCP" ]]; then
@@ -4821,7 +5061,7 @@ elif [[ "$linux_relese" == 'alpinelinux' ]]; then
 				# To add the following soft hacking commands in function "configure_ip()" of the initial file which is dedicated for AlpineLinux can let network service execute immediately at netboot kernel starting,
 				# it has a similar effect with "d-i preseed/early_command" in the file "preseed.cfg" of Debian series.
 				# A valid anchor is a comment of "# manual configuration" in this function.
-				sed -i '/manual configuration/a\\t\tip link set dev '$interface4' up\n\t\tip addr add '$IPv4'/'$ipPrefix' dev '$interface4'\n\t\tip route add '$actualIp4Gate' dev '$interface4'\n\t\tip route add default via '$actualIp4Gate' dev '$interface4' onlink\n\t\techo '\''nameserver '$ipDNS1''\'' > /etc/resolv.conf\n\t\techo '\''nameserver '$ipDNS2''\'' >> /etc/resolv.conf' /tmp/boot/init
+				sed -i '/manual configuration/a\\t\tip link set dev '$interface4' up\n\t\tip addr add '$IPv4'/'$ipPrefix' dev '$interface4'\n\t\tip route add '$actualIp4Gate' dev '$interface4'\n\t\tip route add default via '$actualIp4Gate' dev '$interface4' onlink\n\t\techo '\''nameserver '$ipDNS1''\'' > /etc/resolv.conf\n\t\techo '\''nameserver '$ipDNS2''\'' >> /etc/resolv.conf' "${bootWork}/boot/init"
 			}
 		elif [[ "$IPStackType" == "IPv6Stack" ]]; then
 			# Attention:
@@ -4841,35 +5081,41 @@ elif [[ "$linux_relese" == 'alpinelinux' ]]; then
 			elif [[ "$Network6Config" == "isDHCP" ]]; then
 				hackIpv6Context="automatic configuration"
 			fi
-			sed -i '/'"$hackIpv6Context"'/a\\t\tdepmod\n\t\tmodprobe ipv6\n\t\tip link set dev '$interface6' up\n\t\tip -6 addr add '$ip6Addr'/'$actualIp6Prefix' dev '$interface6'\n\t\tip -6 route add '$ip6Gate' dev '$interface6'\n\t\tip -6 route add default via '$ip6Gate' dev '$interface6' onlink\n\t\techo '\''nameserver '$ip6DNS1''\'' > /etc/resolv.conf\n\t\techo '\''nameserver '$ip6DNS2''\'' >> /etc/resolv.conf' /tmp/boot/init
+			sed -i '/'"$hackIpv6Context"'/a\\t\tdepmod\n\t\tmodprobe ipv6\n\t\tip link set dev '$interface6' up\n\t\tip -6 addr add '$ip6Addr'/'$actualIp6Prefix' dev '$interface6'\n\t\tip -6 route add '$ip6Gate' dev '$interface6'\n\t\tip -6 route add default via '$ip6Gate' dev '$interface6' onlink\n\t\techo '\''nameserver '$ip6DNS1''\'' > /etc/resolv.conf\n\t\techo '\''nameserver '$ip6DNS2''\'' >> /etc/resolv.conf' "${bootWork}/boot/init"
 		fi
 		writeMultipleIpv4Addresses "$iAddrNum"
 		writeMultipleIpv6Addresses "$i6AddrNum"
 		if [[ "$setMotd" == "1" ]]; then
 			ModifyMOTD=$(echo -e "rm -rf \$sysroot/etc/motd
-cp ${AlpineMotd} \$sysroot/etc/profile.d/motd.sh
+wget --no-check-certificate -O \$sysroot/etc/profile.d/motd.sh ${AlpineMotd}
 chmod a+x \$sysroot/etc/profile.d/motd.sh")
 		else
 			ModifyMOTD=""
 		fi
 		if [[ -z "$targetRelese" ]]; then
-			NetcfgTemplate=$(echo -e "cp ${AlpineNetworkConf} \$sysroot/etc/network/tmp_interfaces")
+			NetcfgTemplate=$(echo -e "wget --no-check-certificate -O \$sysroot/etc/network/tmp_interfaces ${AlpineNetworkConf}")
 		else
 			NetcfgTemplate=""
 		fi
-		# All the following steps are processed in the temporary Alpine Linux.
-		cat <<EOF | sed -i "${AlpineInitLineNum}r /dev/stdin" /tmp/boot/init
+		# Network edits above may have shifted the switch_root line.
+		AlpineInitLineNum=$(grep -E -n '^exec (/bin/busybox )?switch_root' "${bootWork}/boot/init" | cut -d: -f1)
+		[[ $AlpineInitLineNum =~ ^[1-9][0-9]*$ ]] || die 'Unknown Alpine init format.'
+		AlpineInitLineNum=$((AlpineInitLineNum - 1))
+		saveTarget || die 'Cannot record target identity.'
+		writeLocalStage "$AlpineInitFileName" >"${bootWork}/boot/installnet.start" || die 'Cannot prepare local install stage.'
+		printf '%s\n' "$DDURL" >"${bootWork}/boot/installnet.url" || die 'Cannot stage image URL.'
+		chmod 600 "${bootWork}/boot/installnet.url" || die 'Cannot protect image URL.'
+		cat <<EOF | sed -i "${AlpineInitLineNum}r /dev/stdin" "${bootWork}/boot/init"
 # Download an apposite network configure template and is used for replacing IP details in late stages, only for Alpine Linux.
 ${NetcfgTemplate}
 
 # Configure temporary nameservers.
 rm -rf \$sysroot/etc/resolv.conf
-cp "${AlpineDnsFile}" "\$sysroot/etc/resolv.conf" || exit 1
-mkdir -p "\$sysroot/usr/lib/installnet" || exit 1
-cp -R /usr/lib/installnet/. "\$sysroot/usr/lib/installnet/" || exit 1
+wget --no-check-certificate -O \$sysroot/etc/resolv.conf ${AlpineDnsFile}
+chmod a+x \$sysroot/etc/resolv.conf
 
 # Creat a file to storage various prerequisite initial configs.
-( umask 077; : > "\$sysroot/root/alpine.config" ) || exit 1
+echo '' > \$sysroot/root/alpine.config
 
 # To determine CPU architecture.
 echo "alpineArchitecture  "${alpineArchitecture} >> \$sysroot/root/alpine.config
@@ -4899,8 +5145,8 @@ echo "targetLinuxSecurityMirror  "${targetLinuxSecurityMirror} >> \$sysroot/root
 # To determine timezone.
 echo "TimeZone  "${TimeZone} >> \$sysroot/root/alpine.config
 
-# To determine root password.
-printf '%s\\n' 'rootPasswordHash  ${myPASSWORD}' >> \$sysroot/root/alpine.config
+# Only persist the hash (never interpolate the plaintext into shell or YAML).
+printf '%s\n' 'passwordHash  ${myPASSWORD}' >> \$sysroot/root/alpine.config
 
 # To determine ssh port.
 echo "sshPORT  "${sshPORT} >> \$sysroot/root/alpine.config
@@ -4962,14 +5208,11 @@ echo "setMotd  "${setMotd} >> \$sysroot/root/alpine.config
 # To determine whether to enable low memory mode so that reduce preconditioning components to make sure installation succeed on 768MB and lower.
 echo "lowMemMode  "${lowMemMode} >> \$sysroot/root/alpine.config
 
-# To determine the url of dd image.
-printf '%s\n' $(quoteDdConfigValue "DDURL  $DDURL") >> "\$sysroot/root/alpine.config"
+# Keep signed URLs as data, not executable shell source.
+cp /installnet.url "\$sysroot/root/installnet.url" || exit 1
 
 # To determine decompress method for dd package.
-printf '%s\n' $(quoteDdConfigValue "DEC_CMD  $DEC_CMD") >> "\$sysroot/root/alpine.config"
-
-# The official Ubuntu image is downloaded and hash-checked before it is converted.
-printf '%s\\n' 'installnetUbuntuFormat  ${installnetUbuntuFormat:-}' 'ubuntuImageSha  ${ubuntuImageSha:-}' >> "\$sysroot/root/alpine.config"
+echo "DEC_CMD  "${DEC_CMD} >> \$sysroot/root/alpine.config
 
 # To determine the url of Linux Cloud-init file.
 echo "cloudInitUrl  "${cloudInitUrl} >> \$sysroot/root/alpine.config
@@ -4977,13 +5220,14 @@ echo "cloudInitUrl  "${cloudInitUrl} >> \$sysroot/root/alpine.config
 # To determine the url of Windows cmd init file.
 echo "windowsStaticConfigCmd  "${windowsStaticConfigCmd} >> \$sysroot/root/alpine.config
 
-# Download initial program.
-cp "${AlpineInitFile}" "\$sysroot/etc/local.d/${AlpineInitFileName}" || exit 1
-
-# Set initial program to execute automatically.
-chmod a+x \$sysroot/etc/local.d/${AlpineInitFileName}
-ln -s /etc/init.d/local \$sysroot/etc/runlevels/default/
+# Install the bundled, fixed second stage rather than downloading the old version.
+mkdir -p "\$sysroot/etc/local.d" || exit 1
+cp /root/installnet.* "\$sysroot/root/" || exit 1
+cp /installnet.start "\$sysroot/etc/local.d/${AlpineInitFileName}" || exit 1
+chmod 700 "\$sysroot/etc/local.d/${AlpineInitFileName}" || exit 1
+ln -sf /etc/init.d/local "\$sysroot/etc/runlevels/default/local" || exit 1
 EOF
+		grep -Fq 'cp /installnet.start ' "${bootWork}/boot/init" && bash -n "${bootWork}/boot/init" || die 'Invalid Alpine init hook.'
 	fi
 elif [[ "$linux_relese" == 'centos' ]] || [[ "$linux_relese" == 'rockylinux' ]] || [[ "$linux_relese" == 'almalinux' ]] || [[ "$linux_relese" == 'fedora' ]]; then
 	AuthMethod="authselect --useshadow --passalgo sha512"
@@ -5076,7 +5320,9 @@ elif [[ "$linux_relese" == 'centos' ]] || [[ "$linux_relese" == 'rockylinux' ]] 
 			NetConfigManually="network --device=$interface --bootproto=dhcp --ipv6=$ip6Addr/$actualIp6Prefix --ipv6gateway=$ip6Gate --nameserver=$ip6DNS --hostname=$HostName --onboot=on --activate --noipv4"
 		fi
 	fi
-	cat >/tmp/boot/ks.cfg <<EOF
+	setNormalRecipe "$linux_relese" "$disksNum" "$setSwap" "$setDisk" "$partitionTable" "$setFileSystem" "$EfiSupport" "$diskCapacity" "$IncDisk" "$AllDisks"
+	setRaidRecipe "$setRaid" "$disksNum" "$AllDisks" "$linux_relese"
+	cat >"${bootWork}/boot/ks.cfg" <<EOF
 # platform x86, AMD64, or Intel EM64T, or ARM aarch64
 
 # Firewall configuration
@@ -5128,8 +5374,7 @@ ${NetConfigManually}
 # System bootloader configuration
 bootloader --location=mbr --boot-drive=${ksIncDisk} --append="rhgb quiet crashkernel=0 net.ifnames=0 biosdevname=0 ipv6.disable=1 ${serialConsolePropertiesForGrub}"
 
-# Scope Anaconda probing and clearing to the planned disks
-${ignoreDisk}
+# Clear the Master Boot Record
 zerombr
 ${clearPart}
 
@@ -5208,33 +5453,417 @@ rm -rf /root/original-ks.cfg
 
 EOF
 	# If network adapter is not redirected, delete this setting to new system.
-	[[ "$setInterfaceName" == "0" ]] && sed -i 's/ net.ifnames=0 biosdevname=0//g' /tmp/boot/ks.cfg
+	[[ "$setInterfaceName" == "0" ]] && sed -i 's/ net.ifnames=0 biosdevname=0//g' "${bootWork}/boot/ks.cfg"
 	# Support to add --setipv6 "0" to disable IPv6 modules permanently.
-	[[ "$setIPv6" == "1" ]] && sed -i 's/ipv6.disable=1//g' /tmp/boot/ks.cfg
+	[[ "$setIPv6" == "1" ]] && sed -i 's/ipv6.disable=1//g' "${bootWork}/boot/ks.cfg"
 	# Support to disable fail2ban manually.
-	[[ "$setFail2banStatus" == "0" ]] && sed -i "/fail2ban/d" /tmp/boot/ks.cfg
+	[[ "$setFail2banStatus" == "0" ]] && sed -i "/fail2ban/d" "${bootWork}/boot/ks.cfg"
 
-	[[ "$UNKNOWHW" == '1' ]] && sed -i 's/^unsupported_hardware/#unsupported_hardware/g' /tmp/boot/ks.cfg
-	[[ "$(echo "$DIST" | grep -o '^[0-9]\{1\}')" == '5' ]] && sed -i '0,/^%end/s//#%end/' /tmp/boot/ks.cfg
+	[[ "$UNKNOWHW" == '1' ]] && sed -i 's/^unsupported_hardware/#unsupported_hardware/g' "${bootWork}/boot/ks.cfg"
+	[[ "$(echo "$DIST" | grep -o '^[0-9]\{1\}')" == '5' ]] && sed -i '0,/^%end/s//#%end/' "${bootWork}/boot/ks.cfg"
 fi
 
-# find . | cpio -H newc --create --verbose | gzip -1 > /tmp/initrd.img
-if ! ( set -o pipefail; find . | cpio -o -H newc | gzip -1 >/tmp/initrd.img ); then
-    printf '%s\n' 'Failed to repack the installer initramfs.' >&2
-    exit 1
 fi
-
-if [[ "$loaderMode" == "1" ]]; then
-	if ! installnetExportLoader kernel /tmp/vmlinuz /tmp/initrd.img; then
-		printf '%s\n' 'Loader export failed. Check the kernel and initrd or available space.' >&2
-		exit 1
+if [[ $setNetbootXyz == 0 ]]; then
+	(set -o pipefail; find . -print0 | cpio --null -o -H newc | gzip -1 >"${bootWork}/initrd.img") || die 'Cannot repack initramfs.'
+	[[ -s "${bootWork}/vmlinuz" ]] && gzip -t "${bootWork}/initrd.img" || die 'Invalid boot artifacts.'
+	if [[ $loaderMode == 0 ]]; then
+		# Never overwrite the current kernel or its symlinks.
+		for artifact in initrd.img vmlinuz; do
+			staged=$(mktemp /boot/.installnet.XXXXXX) || die 'Cannot stage boot file.'
+			cp "$bootWork/$artifact" "$staged" && cmp -s "$bootWork/$artifact" "$staged" &&
+				mv -fT "$staged" "/boot/installnet-$artifact" || die 'Installing boot files failed. Do not reboot.'
+		done
 	fi
-	printf '%s\n' 'Loader export complete.'
+fi
+if [[ $loaderMode == 0 ]]; then
+	cp "$GRUBDIR/$GRUBFILE" "$GRUBDIR/${GRUBFILE}_$(date +%Y%m%d%H%M%S).bak" || die 'Cannot back up GRUB.'
+fi
+
+# Grub config start
+# Debian/Ubuntu/Kali/AlpineLinux Grub1 setting start
+if [[ $loaderMode == 0 && "$GRUBTYPE" == "isGrub1" ]]; then
+	if [[ "$setNetbootXyz" == "0" ]]; then
+		# In templates of Debian of equinix.com, the default "grub.cfg" is not match with the standard format, so it should be re-generated.
+		[[ ! $(grep -iE '/etc/grub.d|begin|end|savedefault|load_video|gfxmode' $GRUBDIR/$GRUBFILE) ]] && {
+			grub-mkconfig -o $GRUBDIR/$GRUBFILE >>/dev/null 2>&1 || die 'GRUB configuration failed. Do not reboot.'
+		}
+		READGRUB="$bootWork/grub.read"
+		[[ -f $READGRUB ]] && rm -rf $READGRUB
+		touch $READGRUB
+		# Read grub file, search boot item.
+		#
+		# Here is the sample of "menuentry" in most regular Debian like Linux releases:
+		#
+		# menuentry 'Debian GNU/Linux' {
+		#   load_video
+		#   insmod ...
+		#   if [ x$grub_platform = xxen ]; then insmod ...; fi
+		#   set root='hd...'
+		#   if [ x$feature_platform_search_hint = xy ]; then
+		#	    search --no-floppy --fs-uuid --set=root --hint- ...
+		#   else
+		#     search --no-floppy --fs-uuid --set=root some uuid
+		#   fi
+		#   echo	'Loading Linux ...'
+		#	  linux	/boot/vmlinuz
+		#   echo	'Loading initial ramdisk ...'
+		#   initrd	/boot/initrd.img
+		# }
+		#
+		# But in Ubuntu series(version 20.04+) of official templates of Amazon Lightsail, there are two "}" in one set of the "menuentry" like:
+		#
+		# menuentry 'Ubuntu' {
+		#   gfxpayload ...
+		#   insmod ...
+		#   if [ x$grub_platform = xxen ]; then insmod xzio; insmod lzopio; fi
+		#   if [ x$feature_platform_search_hint = xy ]; then ...; fi
+		#   if [ "${initrdfail}" = 1 ]; then
+		#     linux	/boot/vmlinuz
+		#     initrd	/boot/initrd.img
+		#   else
+		#     ...
+		#   fi
+		#   initrdfail
+		# }
+		#
+		# Original regex " grep -om 1 'menuentry\ [^}]*}' " written by "MoeClub" can only matches end to " menuentry 'Ubuntu' {..... if [ "${initrdfail} " so that " grep -om 1 'menuentry\ [^}]*}%%%%%%% " caused "$READGRUB" has nothing.
+		# That's why we need to add "." to split every regex conditions and delete space lines of "# code comments".
+		#
+		# Some grub file is written as a binary file, add parameter "-a, --text" process this file as if it were text; this is equivalent to the --binary-files=text option
+		cat $GRUBDIR/$GRUBFILE | sed -n '1h;1!H;$g;s/\n/%%%%%%%/g;$p' | grep -aom 1 'menuentry\ [^{].*{.[^}].*}%%%%%%%' | sed 's/%%%%%%%/\n/g' | grep -v '^#' | sed '/^[[:space:]]*$/d' >$READGRUB
+		LoadNum="$(cat $READGRUB | grep -c 'menuentry ')"
+		if [[ "$LoadNum" -eq '1' ]]; then
+			cat $READGRUB | sed '/^$/d' >"$bootWork/grub.new"
+		elif [[ "$LoadNum" -gt '1' ]]; then
+			CFG0="$(awk '/menuentry /{print NR}' $READGRUB | head -n 1)"
+			CFG2="$(awk '/menuentry /{print NR}' $READGRUB | head -n 2 | tail -n 1)"
+			CFG1=""
+			for tmpCFG in $(awk '/}/{print NR}' $READGRUB); do
+				[ "$tmpCFG" -gt "$CFG0" -a "$tmpCFG" -lt "$CFG2" ] && CFG1="$tmpCFG"
+			done
+			[[ -z "$CFG1" ]] && {
+				echo -ne "\n[${red}Error${plain}] Read $GRUBFILE !\n"
+				exit 1
+			}
+			sed -n "$CFG0,$CFG1"p $READGRUB >"$bootWork/grub.new"
+			[[ -f "$bootWork/grub.new" ]] && [[ "$(grep -c '{' "$bootWork/grub.new")" -eq "$(grep -c '}' "$bootWork/grub.new")" ]] || {
+				echo -ne "\n[${red}Error${plain}] Not configure $GRUBFILE !\n"
+				exit 1
+			}
+		fi
+		[ ! -f "$bootWork/grub.new" ] && echo -ne "\n[${red}Error${plain}] $GRUBFILE ! " && exit 1
+		sed -i "/menuentry.*/c\menuentry\ \'Install OS \[$Relese\ $DIST\ $VER\]\'\ --class $linux_relese\ --class\ gnu-linux\ --class\ gnu\ --class\ os\ \{" "$bootWork/grub.new"
+		sed -i "/echo.*Loading/d" "$bootWork/grub.new"
+		INSERTGRUB="$(awk '/menuentry /{print NR}' $GRUBDIR/$GRUBFILE | head -n 1)"
+
+		[[ -n "$(grep 'linux.*/\|kernel.*/' "$bootWork/grub.new" | awk '{print $2}' | tail -n 1 | grep '^/boot/')" ]] && Type='InBoot' || Type='NoBoot'
+
+		LinuxKernel="$(grep 'linux.*/\|kernel.*/' "$bootWork/grub.new" | awk '{print $1}' | head -n 1)"
+		[[ -z "$LinuxKernel" ]] && echo -ne "\n${red}Error${plain} read grub config!\n" && exit 1
+		LinuxIMG="$(grep 'initrd.*/' "$bootWork/grub.new" | awk '{print $1}' | tail -n 1)"
+		[ -z "$LinuxIMG" ] && sed -i "/$LinuxKernel.*\//a\\\tinitrd\ \/" "$bootWork/grub.new" && LinuxIMG='initrd'
+		# If network adapter need to redirect eth0, eth1... in new system, add this setting in grub file of the current system for netboot install file which need to be loaded after restart.
+		# The same behavior for grub2.
+		[[ "$setInterfaceName" == "1" ]] && Add_OPTION="$Add_OPTION net.ifnames=0 biosdevname=0" || Add_OPTION="$Add_OPTION"
+		[[ "$setIPv6" == "0" ]] && Add_OPTION="$Add_OPTION ipv6.disable=1" || Add_OPTION="$Add_OPTION"
+
+		if [[ "$linux_relese" == 'debian' ]] || [[ "$linux_relese" == 'ubuntu' ]] || [[ "$linux_relese" == 'kali' ]]; then
+			# The method for Debian series installer to search network adapter automatically is to set "d-i netcfg/choose_interface select auto" in preseed file.
+			# The same behavior for grub2.
+			BOOT_OPTION="auto=true $Add_OPTION hostname=$HostName domain=$linux_relese quiet"
+		elif [[ "$linux_relese" == 'alpinelinux' ]]; then
+			# Reference: https://wiki.alpinelinux.org/wiki/PXE_boot
+			# IPv4 dhcp config:
+			# ip=dhcp or not assign it.
+			# Allow a valid IPv4 static config:
+			# ip=client-ip::geteway:mask::adapter::dns:
+			# Sample:
+			# ip=179.86.100.76::179.86.100.1:255.255.255.0::eth0::1.0.0.1 8.8.8.8:
+			# Any of IPv6 address format can't be recognized.
+			if [[ "$IPStackType" == "BiStack" || "$IPStackType" == "IPv4Stack" ]]; then
+				[[ "$Network4Config" == "isStatic" ]] && Add_OPTION="ip=$IPv4::$GATE:$MASK::$interface4::$ipDNS:" || Add_OPTION="ip=dhcp"
+				[[ "$BurnIrregularIpv4Status" == "1" ]] && Add_OPTION="ip=$IPv4:::$ipMask::$interface4::$ipDNS:"
+			elif [[ "$IPStackType" == "IPv6Stack" ]]; then
+				[[ "$Network6Config" == "isStatic" ]] && Add_OPTION="ip=$fakeIpv4:::$fakeIpMask::$interface6:::" || Add_OPTION="ip=dhcp"
+			fi
+			BOOT_OPTION="alpine_repo=$LinuxMirror/$DIST/main/ modloop=$ModLoopUrl $Add_OPTION"
+		elif [[ "$linux_relese" == 'centos' ]] || [[ "$linux_relese" == 'rockylinux' ]] || [[ "$linux_relese" == 'almalinux' ]] || [[ "$linux_relese" == 'fedora' ]]; then
+			ipv6ForRedhatGrub
+			# The method for Redhat series installer to search network adapter automatically is to set "ksdevice=link" in grub file of the current system for netboot install file which need to be loaded after restart.
+			# The same behavior for grub2.
+			# "ksdevice=interface" will be deprecated in future versions of anaconda.
+			# Reference: https://access.redhat.com/documentation/en-us/red_hat_enterprise_linux/8/html/performing_an_advanced_rhel_8_installation/kickstart-and-advanced-boot-options_installing-rhel-as-an-experienced-user
+			BOOT_OPTION="inst.ks=file://ks.cfg $Add_OPTION inst.nomemcheck quiet $ipv6StaticConfForKsGrub"
+		fi
+		[[ "$setAutoConfig" == "0" ]] && sed -i 's/inst.ks=file:\/\/ks.cfg//' $GRUBDIR/$GRUBFILE
+
+		[[ -n "$ttyConsole" ]] && BOOT_OPTION="$BOOT_OPTION $ttyConsole"
+		[ -n "$setConsole" ] && BOOT_OPTION="$BOOT_OPTION --- console=$setConsole"
+
+		[[ "$Type" == 'InBoot' ]] && {
+			sed -i "/$LinuxKernel.*\//c\\\t$LinuxKernel\\t\/boot\/installnet-vmlinuz $BOOT_OPTION" "$bootWork/grub.new"
+			sed -i "/$LinuxIMG.*\//c\\\t$LinuxIMG\\t\/boot\/installnet-initrd.img" "$bootWork/grub.new"
+		}
+		[[ "$Type" == 'NoBoot' ]] && {
+			sed -i "/$LinuxKernel.*\//c\\\t$LinuxKernel\\t\/installnet-vmlinuz $BOOT_OPTION" "$bootWork/grub.new"
+			sed -i "/$LinuxIMG.*\//c\\\t$LinuxIMG\\t\/installnet-initrd.img" "$bootWork/grub.new"
+		}
+
+		sed -i '$a\\n' "$bootWork/grub.new"
+
+		# To eliminate the undesirable effect of the condition of "initrdfail" in grub for Ubuntu series of AWS EC2 arm64 t4g instances.
+		#
+		# menuentry 'Ubuntu' --class ubuntu --class gnu-linux --class gnu --class os $menuentry_id_option 'gnulinux-simple-0694475a-b8e4-4c51-a03f-0c6f41144a12' {
+		#   recordfail
+		#   load_video
+		#   gfxmode $linux_gfx_mode
+		#   insmod gzio
+		#   if [ x$grub_platform = xxen ]; then insmod xzio; insmod lzopio; fi
+		#   insmod part_gpt
+		#   insmod ext2
+		#   search --no-floppy --fs-uuid --set=root 0694475a-b8e4-4c51-a03f-0c6f41144a12
+		#   if [ "${initrdfail}" = 1 ]; then
+		#     echo  'GRUB_FORCE_PARTUUID set, initrdless boot failed. Attempting with initrd.'
+		#     linux  /boot/vmlinuz-5.19.0-1025-aws root=PARTUUID=7819481c-7167-49eb-8354-9a1efe601215 ro  console=tty1 console=ttyS0 nvme_core.io_timeout=4294967295
+		#     initrd  /boot/initrd.img-5.19.0-1025-aws
+		#   else
+		#     echo  'GRUB_FORCE_PARTUUID set, attempting initrdless boot.'
+		#     linux  /boot/vmlinuz-5.19.0-1025-aws root=PARTUUID=7819481c-7167-49eb-8354-9a1efe601215 ro  console=tty1 console=ttyS0 nvme_core.io_timeout=4294967295 panic=-1
+		#   fi
+		#   initrdfail
+		# }
+		#
+		# The same as AWS Lightsail, GCP, Azure.
+		#
+		# "initrdfail" is a recovery feature of Ubuntu. This option is used as when booting without initrd/initramfs for the cloud,
+		# and is not suitable in a normal Ubuntu installation environment. This option is similar to "recordfail",
+		# the variables of "initrdfail" are set on the GRUB side when each booting and then they will be deleted after startup,
+		# the behavior changes at the next startup depending on the contents of the variables.
+		#
+		# Reference: https://gihyo.jp/admin/serial/01/ubuntu-recipe/0746
+		#     Title: 第746回: update-grubの仕組みを使ってUbuntuのGRUBをさらにカスタマイズする
+		#   Chapter: 起動が失敗した時のリカバリー機能
+		#
+		[[ -n $(grep "initrdfail" "$bootWork/grub.new") ]] && {
+			sed -ri 's/\"\$\{initrdfail\}\".*/\"\$\{initrdfail\}\" = \"\" ]; then/g' "$bootWork/grub.new"
+			sed -ri 's/initrdfail/initrdfial/g' "$bootWork/grub.new"
+		}
+
+		sed -i ''${INSERTGRUB}'i\\n' $GRUBDIR/$GRUBFILE || die 'GRUB configuration failed. Do not reboot.'
+		sed -i ''${INSERTGRUB}"r $bootWork/grub.new" $GRUBDIR/$GRUBFILE || die 'GRUB configuration failed. Do not reboot.'
+		if [[ -f $GRUBDIR/grubenv ]] && grep -q '^saved_entry=' "$GRUBDIR/grubenv"; then
+			grub-editenv "$GRUBDIR/grubenv" unset saved_entry || die 'Cannot update the GRUB environment.'
+		fi
+
+		# The value of " set default=... " in "/boot/grub/grub.cfg" in Ubuntu 20.04 of Tencent Cloud is "1", to boot to the new menuentry that we generated, the value of it must be replaced to "0".
+		[[ $(grep "set default=\"[0-9]" $GRUBDIR/$GRUBFILE | tr -cd "[0-9]") != "0" ]] && {
+			sed -ri 's/set default=\"[0-9].*/set default=\"0\"/g' $GRUBDIR/$GRUBFILE
+		}
+
+		# Debian/Ubuntu/Kali/AlpineLinux grub1 setting end
+	elif [[ "$setNetbootXyz" == "1" ]]; then
+		grub-mkconfig -o $GRUBDIR/$GRUBFILE >>/dev/null 2>&1 || die 'GRUB configuration failed. Do not reboot.'
+		grub-set-default "Bootable ISO Image: netboot.xyz" >>/dev/null 2>&1 || die 'GRUB configuration failed. Do not reboot.'
+		grub-reboot "Bootable ISO Image: netboot.xyz" >>/dev/null 2>&1 || die 'GRUB configuration failed. Do not reboot.'
+	fi
+elif [[ $loaderMode == 0 && "$GRUBTYPE" == "isGrub2" ]]; then
+	if [[ "$setNetbootXyz" == "0" ]]; then
+		# RedHat grub2 setting start
+		# Confirm linux and initrd kernel direction
+		if [[ -f $GRUBDIR/grubenv ]] && [[ -d /boot/loader/entries ]] && [[ "$(ls /boot/loader/entries | wc -l)" != "0" ]]; then
+			LoaderPath=$(cat $GRUBDIR/grubenv | grep 'saved_entry=' | awk -F '=' '{print $2}')
+			LpLength=$(echo ${#LoaderPath})
+			LpFile="/boot/loader/entries/$LoaderPath.conf"
+			# The saved_entry of OpenCloudOS(Tencent Cloud) is equal "0"
+			# [root@VM-4-11-opencloudos ~]# cat /boot/grub2/grubenv
+			# GRUB Environment Block
+			# saved_entry=0
+			# kernelopts=root=UUID=c21f153f-c0a8-42db-9ba5-8299e3c3d5b9 ro quiet elevator=noop console=ttyS0,115200 console=tty0 vconsole.keymap=us crashkernel=1800M-64G:256M,64G-128G:512M,128G-:768M vconsole.font=latarcyrheb-sun16 net.ifnames=0 biosdevname=0 intel_idle.max_cstate=1 intel_pstate=disable iommu=pt amd_iommu=on
+			# boot_success=0
+			if [[ "$LpLength" -le "1" ]] || [[ ! -f "$LpFile" ]]; then
+				LpFile=$(ls -Sl /boot/loader/entries/ | grep -wv "*rescue*" | awk -F' ' '{print $NF}' | sed -n '2p')
+				[[ "$(cat /boot/loader/entries/$LpFile | grep '^linux /boot/')" ]] && BootDIR='/boot' || BootDIR=''
+			else
+				[[ "$(cat $LpFile | grep '^linux /boot/')" ]] && BootDIR='/boot' || BootDIR=''
+			fi
+		else
+			[[ -n "$(grep 'linux.*/\|kernel.*/' $GRUBDIR/$GRUBFILE | awk '{print $2}' | tail -n 1 | grep '^/boot/')" ]] && BootDIR='/boot' || BootDIR=''
+		fi
+		# Confirm if BIOS or UEFI firmware for architecture of x86_64(AMD64) processors.
+		if [[ "$VER" == "x86_64" || "$VER" == "amd64" ]]; then
+			[[ "$EfiSupport" == "enabled" ]] && BootHex="efi" || BootHex="16"
+			# The architecture of aarch64(ARM64) processors have matched for only UEFI firmware even nowadays.
+		elif [[ "$VER" == "aarch64" || "$VER" == "arm64" ]]; then
+			BootHex=""
+		fi
+		# Get main menuentry parameter from current system
+		CFG0="$(awk '/insmod part_/{print NR}' $GRUBDIR/$GRUBFILE | head -n 1)"
+		CFG2tmp="$(awk '/--fs-uuid --set=root/{print NR}' $GRUBDIR/$GRUBFILE | head -n 2 | tail -n 1)"
+		CFG2=$(expr $CFG2tmp + 1)
+		CFG1=""
+		for tmpCFG in $(awk '/fi/{print NR}' $GRUBDIR/$GRUBFILE); do
+			[ "$tmpCFG" -ge "$CFG0" -a "$tmpCFG" -le "$CFG2" ] && CFG1="$tmpCFG"
+		done
+		if [[ -z "$CFG1" ]]; then
+			# In standard Redhat like linux OS with grub2 above version of 7, the OS boot configuration in "grub.cfg" is like:
+			#
+			# insmod part_msdos
+			# insmod xfs
+			# set root='hd0,msdos1'
+			# if [ x$feature_platform_search_hint = xy ]; then
+			#   search --no-floppy --fs-uuid --set=root --hint='hd0,msdos1'  d34311d7-62fd-419e-8f19-71494c773ddd
+			# else
+			#   search --no-floppy --fs-uuid --set=root d34311d7-62fd-419e-8f19-71494c773ddd
+			# fi
+			#
+			# But in RockyLinux 9.1 of official templates in Oracle Cloud, OVH Cloud etc, the boot configuration in "grub.cfg" is different from any other of Redhat release versions compeletely:
+			#
+			# insmod part_gpt
+			# insmod xfs
+			# search --no-floppy --fs-uuid --set=root 11000e8c-9777-43c3-a83b-54a13d609fdb
+			# insmod part_gpt
+			# insmod fat
+			# search --no-floppy --fs-uuid --set=boot 9E70-9B63
+			#
+			# In CentOS 7, Fedora 36+, AlmaLinux/CentOS-stream/RockyLinux 8+ of official templates in Linode, all the samples are the same:
+			#
+			# insmod part_msdos
+			# insmod ext2
+			# set root='hd0,gpt2'
+			# insmod part_msdos
+			# insmod ext2
+			# set boot='hd0,gpt2'
+			#
+			# Only the following method will effective:
+			#
+			# The expect component in grub file should be like "search --no-floppy --fs-uuid --set=root 9340b3c7-e898-44ae-bd1e-4c58dec2b16d" or "set boot='hd0'".
+			SetRootCfg="$(awk '/--fs-uuid --set=root/{print NR}' $GRUBDIR/$GRUBFILE | head -n 2 | tail -n 1)"
+			[[ "$SetRootCfg" == "" ]] && SetRootCfg="$(awk '/set root='\''hd[0-9]/{print NR}' /boot/grub2/grub.cfg | head -n 2 | tail -n 1)"
+			# An array for depositing all rows of "insmod part_".
+			InsmodPartArray=()
+			# An array for row number of "search --no-floppy --fs-uuid --set=root..." minus row number of "insmod part_".
+			IpaSpace=()
+			# Static how many times does "insmod part_" appeared and storage rows in array of "InsmodPartArray",
+			# storage minus rows in arrary of "IpaSpace"
+			for tmpCFG in $(awk '/insmod part_/{print NR}' $GRUBDIR/$GRUBFILE); do
+				InsmodPartArray+=("$tmpCFG" "$InsmodPartArray")
+				# One number of row minus another one shouldn't be less than "0".
+				[[ $(expr $SetRootCfg - $tmpCFG) -gt "0" ]] && IpaSpace+=($(expr "$SetRootCfg" - "$tmpCFG") "$IpaSpace")
+			done
+			# Definite order "0" in "IpaSpace" as a default value of variable of "minArray".
+			minArray=${IpaSpace[0]}
+			# The outer condition of this cycle is to definite how many times does it will execute.
+			for ((i = 1; i <= $(grep -io "insmod part_*" $GRUBDIR/$GRUBFILE | wc -l); i++)); do
+				# The inner condition of this cycle is the orders in array of "IpaSpace".
+				for j in ${IpaSpace[@]}; do
+					# A typical buddle sort for compare whether the current variable "minArray" is greater than the order of number in "IpaSpace" of current cycle.
+					# If "minArray" is greater than the order "j" in array of "IpaSpace", the less one "j" will replace the former "IpaSpace".
+					[[ $minArray -gt $j ]] && minArray=$j
+				done
+			done
+			# The least "minArray" will be the result and once it plus "SetRootCfg" will be the nearest row number of "insmod part_".
+			# So we can figure out the valid section of boot configuration in "grub.cfg" like:
+			#
+			# insmod part_gpt
+			# insmod xfs
+			# search --no-floppy --fs-uuid --set=root 9340b3c7-e898-44ae-bd1e-4c58dec2b16d
+			#
+			CFG0=$(expr $SetRootCfg - $minArray)
+			CFG1="$SetRootCfg"
+		fi
+		[[ -z "$CFG0" || -z "$CFG1" ]] && {
+			echo -ne "\n[${red}Error${plain}] Read $GRUBFILE !\n"
+			exit 1
+		}
+		sed -n "$CFG0,$CFG1"p $GRUBDIR/$GRUBFILE >"$bootWork/grub.new"
+		sed -i -e 's/^/  /' "$bootWork/grub.new"
+		[[ -f "$bootWork/grub.new" ]] && [[ "$(grep -c '{' "$bootWork/grub.new")" -eq "$(grep -c '}' "$bootWork/grub.new")" ]] || {
+			echo -ne "\n[${red}Error${plain}] Not configure $GRUBFILE !\n"
+			exit 1
+		}
+		[ ! -f "$bootWork/grub.new" ] && echo -ne "\n[${red}Error${plain}] $GRUBFILE !\n" && exit 1
+		# Set IPv6 or distribute unite network adapter interface
+		[[ "$setInterfaceName" == "1" ]] && Add_OPTION="$Add_OPTION net.ifnames=0 biosdevname=0" || Add_OPTION="$Add_OPTION"
+		[[ "$setIPv6" == "0" ]] && Add_OPTION="$Add_OPTION ipv6.disable=1" || Add_OPTION="$Add_OPTION"
+		# Write menuentry to grub
+		# Find existed boot entries: https://access.redhat.com/documentation/en-us/red_hat_enterprise_linux/8/html/managing_monitoring_and_updating_the_kernel/configuring-kernel-command-line-parameters_managing-monitoring-and-updating-the-kernel#what-boot-entries-are_configuring-kernel-command-line-parameters
+		# There is no directory of "/boot/loader/entries/" in CentOS 7.
+		grub2Order=$(find /boot/loader/entries/ -maxdepth 1 -name "*.conf" 2>/dev/null | wc -l)
+		[[ "$grub2Order" == "0" ]] && grub2Order=$(grep -ic "menuentry '*'" $GRUBDIR/$GRUBFILE)
+		[[ "$grub2Order" == "0" ]] && grub2Order=$(grub2-mkconfig -o $GRUBDIR/$GRUBFILE 2>&1 | grep -ic "linux image:")
+		[[ "$grub2Order" == "0" ]] && grub2Order="saved"
+		# Make grub2 to prefer installation item to boot first.
+		sed -ri 's/GRUB_DEFAULT=.*/GRUB_DEFAULT='$grub2Order'/g' /etc/default/grub
+		if [[ "$linux_relese" == 'ubuntu' || "$linux_relese" == 'debian' || "$linux_relese" == 'kali' ]]; then
+			BOOT_OPTION="auto=true $Add_OPTION hostname=$HostName domain=$linux_relese quiet"
+		elif [[ "$linux_relese" == 'alpinelinux' ]]; then
+			if [[ "$IPStackType" == "BiStack" || "$IPStackType" == "IPv4Stack" ]]; then
+				[[ "$Network4Config" == "isStatic" ]] && Add_OPTION="ip=$IPv4::$GATE:$MASK::$interface4::$ipDNS:" || Add_OPTION="ip=dhcp"
+				[[ "$BurnIrregularIpv4Status" == "1" ]] && Add_OPTION="ip=$IPv4:::$ipMask::$interface4::$ipDNS:"
+			elif [[ "$IPStackType" == "IPv6Stack" ]]; then
+				[[ "$Network6Config" == "isStatic" ]] && Add_OPTION="ip=$fakeIpv4:::$fakeIpMask::$interface6:::" || Add_OPTION="ip=dhcp"
+			fi
+			BOOT_OPTION="alpine_repo=$LinuxMirror/$DIST/main/ modloop=$ModLoopUrl $Add_OPTION"
+		elif [[ "$linux_relese" == 'centos' ]] || [[ "$linux_relese" == 'rockylinux' ]] || [[ "$linux_relese" == 'almalinux' ]] || [[ "$linux_relese" == 'fedora' ]]; then
+			ipv6ForRedhatGrub
+			BOOT_OPTION="inst.ks=file://ks.cfg $Add_OPTION inst.nomemcheck quiet $ipv6StaticConfForKsGrub"
+		fi
+		[[ -n "$ttyConsole" ]] && BOOT_OPTION="$BOOT_OPTION $ttyConsole"
+		[[ "$setAutoConfig" == "0" ]] && sed -i 's/inst.ks=file:\/\/ks.cfg//' $GRUBDIR/$GRUBFILE
+		cat >>/etc/grub.d/40_custom <<EOF
+menuentry 'Install $Relese $DIST $VER' --class $linux_relese --class gnu-linux --class gnu --class os {
+  load_video
+  set gfxpayload=text
+  insmod gzio
+$(cat "$bootWork/grub.new")
+  linux$BootHex $BootDIR/installnet-vmlinuz $BOOT_OPTION
+  initrd$BootHex $BootDIR/installnet-initrd.img
+}
+EOF
+		# Refreshing current system grub2 service
+		grub2-mkconfig -o $GRUBDIR/$GRUBFILE >>/dev/null 2>&1 || die 'GRUB configuration failed. Do not reboot.'
+		grub2-set-default "Install $Relese $DIST $VER" >>/dev/null 2>&1 || die 'GRUB configuration failed. Do not reboot.'
+		grub2-reboot "Install $Relese $DIST $VER" >>/dev/null 2>&1 || die 'GRUB configuration failed. Do not reboot.'
+		# RedHat grub setting end
+	elif [[ "$setNetbootXyz" == "1" ]]; then
+		grub2-mkconfig -o $GRUBDIR/$GRUBFILE >>/dev/null 2>&1 || die 'GRUB configuration failed. Do not reboot.'
+		grub2-set-default "Bootable ISO Image: netboot.xyz" >>/dev/null 2>&1 || die 'GRUB configuration failed. Do not reboot.'
+		grub2-reboot "Bootable ISO Image: netboot.xyz" >>/dev/null 2>&1 || die 'GRUB configuration failed. Do not reboot.'
+	fi
+fi
+# Grub config end
+
+# To fix errors about grub 2.06 reading configs from grub 2.12 .
+[[ $loaderMode != 0 || $setNetbootXyz == 1 ]] || checkAndReplaceEfiGrub
+
+if [[ "$loaderMode" == "0" ]]; then
+	if [[ $setNetbootXyz == 0 ]]; then
+		grep -Fq '/installnet-vmlinuz' "$GRUBDIR/$GRUBFILE" && grep -Fq '/installnet-initrd.img' "$GRUBDIR/$GRUBFILE" || die 'Installer entry not found. Do not reboot.'
+	fi
+	chown root:root $GRUBDIR/$GRUBFILE
+	chmod 444 $GRUBDIR/$GRUBFILE
 else
-	if ! installnetPrepareGrub kernel /tmp/vmlinuz /tmp/initrd.img; then
-		printf '%s\n' 'Boot preparation failed. Review the errors before rebooting.' >&2
-		exit 1
-	fi
-	printf '%s\n' 'Installer boot is prepared. Reboot when ready.'
+	rm -rf "$HOME/loader"
+	mkdir -p "$HOME/loader" || die 'Cannot write loader files.'
+	cp -rf "${bootWork}/initrd.img" "$HOME/loader/initrd.img" || die 'Cannot write loader files.'
+	cp -rf "${bootWork}/vmlinuz" "$HOME/loader/vmlinuz" || die 'Cannot write loader files.'
+	[[ -f "${bootWork}/initrd.img" ]] && rm -rf "${bootWork}/initrd.img"
+	[[ -f "${bootWork}/vmlinuz" ]] && rm -rf "${bootWork}/vmlinuz"
+	echo && ls -AR1 "$HOME/loader"
 fi
+
+[[ "$setAutoConfig" != "0" || "$setNetbootXyz" != "1" || "$loaderMode" == "0" ]] && {
+	echo -ne "\n${aoiBlue}# Directory of Grub and Unattended Disposition File${plain}\n\n"
+	echo "$GRUBDIR/$GRUBFILE"
+	if [[ "$linux_relese" == 'debian' ]] || [[ "$linux_relese" == 'kali' ]]; then
+		echo "${bootWork}/boot/preseed.cfg"
+	elif [[ "$linux_relese" == 'centos' ]] || [[ "$linux_relese" == 'rockylinux' ]] || [[ "$linux_relese" == 'almalinux' ]] || [[ "$linux_relese" == 'fedora' ]]; then
+		echo "${bootWork}/boot/ks.cfg"
+	elif [[ "$linux_relese" == 'alpinelinux' ]]; then
+		echo "${bootWork}/boot/init"
+	fi
+}
+
+echo -ne "\n[${green}Finish${plain}] Input '${yellow}reboot${plain}' to continue the subsequential installation.\n"
 exit 0
