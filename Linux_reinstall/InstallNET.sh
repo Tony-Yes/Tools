@@ -19,6 +19,7 @@
 ## Twitter: https://twitter.com/brentybh
 ## Modified By Leitbogioro
 ## Blog: https://www.zhihu.com/column/originaltechnic
+## Upstream repository: https://github.com/leitbogioro/Tools
 
 # color
 underLine='\033[4m'
@@ -93,6 +94,7 @@ export FirmwareImage=''
 export AddNum='1'
 export DebianModifiedProcession=''
 
+webLog=1; webPort=''; webPath=''; webLogExplicit=0
 die() { printf '[Error] %s\n' "$*" >&2; exit 1; }
 while [[ $# -ge 1 ]]; do
 	case $1 in
@@ -108,8 +110,7 @@ while [[ $# -ge 1 ]]; do
 	-debian | -Debian)
 		shift
 		Relese='Debian'
-		tmpDIST="$1"
-		shift
+		if [[ ${1:-} == --web-port || ${1:-} == --http-port || ${1:-} == --no-web-log ]]; then tmpDIST=13; else tmpDIST="$1"; shift; fi
 		;;
 	-ubuntu | -Ubuntu)
 		shift
@@ -221,7 +222,7 @@ while [[ $# -ge 1 ]]; do
 		;;
 	--network)
 		shift
-		tmpDHCP="$1"
+		tmpDHCP="${1,,}"
 		shift
 		;;
 	--adapter)
@@ -310,7 +311,7 @@ while [[ $# -ge 1 ]]; do
 	-firmware)
 		shift
 		IncFirmware="1"
-		shift
+		[[ ${1:-} != --web-port && ${1:-} != --http-port && ${1:-} != --no-web-log ]] && shift
 		;;
 	--cloudkernel)
 		shift
@@ -350,6 +351,16 @@ while [[ $# -ge 1 ]]; do
 		shift
 		enableBBR="1"
 		;;
+	--web-port | --http-port)
+		[[ $# -ge 2 && -n $2 && $2 != -* ]] || die "Missing value for $1"
+		webPort=$2
+		webLogExplicit=1
+		shift 2
+		;;
+	--no-web-log)
+		webLog=0
+		shift
+		;;
 	--allbymyself)
 		shift
 		setAutoConfig='0'
@@ -361,15 +372,388 @@ while [[ $# -ge 1 ]]; do
 	-netbootxyz)
 		shift
 		setNetbootXyz='1'
-		shift
+		[[ ${1:-} != --web-port && ${1:-} != --http-port && ${1:-} != --no-web-log ]] && shift
 		;;
 	*)
 		if [[ "$1" != 'error' ]]; then echo -ne "\nInvaild option: '$1'\n\n"; fi
-		echo -ne " Usage:\n\tbash $(basename $0)\t-debian          [${underLine}${yellow}dists-name${plain}]\n\t\t\t\t-ubuntu          [${underLine}dists-name${plain}]\n\t\t\t\t-kali            [${underLine}dists-name${plain}]\n\t\t\t\t-alpine          [${underLine}dists-name${plain}]\n\t\t\t\t-centos          [${underLine}dists-name${plain}]\n\t\t\t\t-rockylinux      [${underLine}dists-name${plain}]\n\t\t\t\t-almalinux       [${underLine}dists-name${plain}]\n\t\t\t\t-fedora          [${underLine}dists-name${plain}]\n\t\t\t\t-windows         [${underLine}dists-name${plain}]\n\t\t\t\t-architecture    [32/i386|64/${underLine}${yellow}amd64${plain}|arm/${underLine}${yellow}arm64${plain}]\n\t\t\t\t--ip-addr/--ip-gate/--ip-mask\n\t\t\t\t-apt/-yum/-mirror\n\t\t\t\t-dd/--image      [image-url]\n\t\t\t\t-pwd             [linux-password]\n\t\t\t\t-port            [linux-ssh-port]\n"
+		echo -ne " Usage:\n\tbash $(basename $0)\t-debian          [${underLine}${yellow}dists-name${plain}]\n\t\t\t\t-ubuntu          [${underLine}dists-name${plain}]\n\t\t\t\t-kali            [${underLine}dists-name${plain}]\n\t\t\t\t-alpine          [${underLine}dists-name${plain}]\n\t\t\t\t-centos          [${underLine}dists-name${plain}]\n\t\t\t\t-rockylinux      [${underLine}dists-name${plain}]\n\t\t\t\t-almalinux       [${underLine}dists-name${plain}]\n\t\t\t\t-fedora          [${underLine}dists-name${plain}]\n\t\t\t\t-windows         [${underLine}dists-name${plain}]\n\t\t\t\t-architecture    [32/i386|64/${underLine}${yellow}amd64${plain}|arm/${underLine}${yellow}arm64${plain}]\n\t\t\t\t--ip-addr/--ip-gate/--ip-mask\n\t\t\t\t-apt/-yum/-mirror\n\t\t\t\t-dd/--image      [image-url]\n\t\t\t\t-pwd             [linux-password]\n\t\t\t\t-port            [linux-ssh-port]\n\t\t\t\t--web-port       [port; default 80]\n\t\t\t\t--http-port      [alias for --web-port]\n\t\t\t\t--no-web-log     [disable installer web log]\n"
 		exit 1
 		;;
 	esac
 done
+
+function shouldEnableDebugWeb() {
+	[[ $webLog == 1 && ${Relese:-Debian} == Debian && $ddMode == 0 && $setAutoConfig == 1 && $setNetbootXyz == 0 && $loaderMode == 0 ]] || return 1
+	local suite=${DIST:-$tmpDIST}; suite=${suite,,}
+	case $suite in ''|10|11|12|13|buster|bullseye|bookworm|trixie) return 0 ;; *) return 1 ;; esac
+}
+
+function validateDebugWeb() {
+	if [[ $webLog == 0 ]]; then
+		[[ $webLogExplicit == 0 ]] || die 'Cannot combine --no-web-log with --web-port/--http-port.'
+		return 0
+	fi
+	if ! shouldEnableDebugWeb; then
+		if [[ $webLogExplicit == 1 ]]; then
+			die '--web-port/--http-port requires native, automated Debian 10-13 installation.'
+		fi
+		webLog=0
+		return 0
+	fi
+	webPort=${webPort:-80}
+	[[ $webPort =~ ^[0-9]{1,5}$ ]] && ((10#$webPort >= 1 && 10#$webPort <= 65535)) || die 'Invalid --web-port (1-65535).'
+	webPort=$((10#$webPort))
+}
+
+function prepareDebugWeb() {
+	shouldEnableDebugWeb || return 0
+	local ram="$bootWork/boot" cfg="$bootWork/boot/etc/installnet-web" start
+	[[ $linux_relese == debian && $ddMode == 0 && $setAutoConfig == 1 && $(cat "$ram/etc/default-release") == "$DIST" ]] || die 'Unexpected Debian installer image for web log.'
+	start="$ram/usr/lib/debian-installer-startup.d"
+	[[ -d $start ]] || start="$ram/lib/debian-installer-startup.d"
+	[[ -f $start/S60auto-install && ! -L $start ]] || die 'Unsupported Debian installer startup layout.'
+	[[ -e $ram/usr/bin/nc || -L $ram/usr/bin/nc || -e $ram/bin/nc || -L $ram/bin/nc ]] || die 'Installer image is missing nc for web log.'
+	webPath=$(openssl rand -hex 8) || die 'Cannot generate web log token.'
+	[[ $webPath =~ ^[0-9a-f]{16}$ ]] || die 'Invalid web log token.'
+	mkdir -m 755 "$cfg" || die 'Cannot create installer web log directory.'
+	{
+		printf '#!/bin/sh\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\nexport PATH\nPORT=%s\nTOKEN=%s\n' "$webPort" "$webPath"
+		cat <<'DI_HTTPD'
+if [ "${1:-}" = "--daemon" ]; then
+    [ -f /run/installnet-web.stop ] && exit 0
+    exec nc -p "$PORT" -l -e "$0" </dev/null >/dev/null 2>&1
+fi
+if [ "${1:-}" = "--watch" ]; then
+    "$0" --daemon </dev/null >/dev/null 2>&1 &
+    while [ ! -f /run/installnet-web.stop ]; do
+        sleep 3
+        if ! ps 2>/dev/null | grep -q "[n]c -p $PORT -l"; then
+            "$0" --daemon </dev/null >/dev/null 2>&1 &
+        fi
+    done
+    exit 0
+fi
+[ -f /run/installnet-web.stop ] || nc -p "$PORT" -l -e "$0" </dev/null >/dev/null 2>&1 &
+IFS=' ' read -r -t 5 method raw_target _ || exit 0
+method=$(printf '%s' "$method" | tr -d '\r')
+raw_target=$(printf '%s' "$raw_target" | tr -d '\r')
+n=0
+while [ "$n" -lt 64 ] && IFS= read -r -t 5 hdr; do
+    hdr=$(printf '%s' "$hdr" | tr -d '\r')
+    [ -z "$hdr" ] && break
+    n=$((n + 1))
+done
+send_text() {
+    body="$2"
+    len=$((${#body} + 1))
+    printf 'HTTP/1.0 %s\r\nContent-Type: text/plain; charset=utf-8\r\nContent-Length: %s\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n%s\n' "$1" "$len" "$body"
+}
+if [ "$method" != "GET" ]; then
+    send_text "405 Method Not Allowed" "Method Not Allowed"
+    exit 0
+fi
+case "$raw_target" in
+    *\?*) path="${raw_target%%\?*}"; query="${raw_target#*\?}" ;;
+    *) path="$raw_target"; query="" ;;
+esac
+read_log() {
+    tmp="/tmp/web-log.$$"
+    trap 'rm -f "$tmp"' EXIT
+    if [ -r /var/log/syslog ]; then
+        tr '\r' '\n' < /var/log/syslog | grep -Fiv -e password -e crypted -e token -e shadow -e secret > "$tmp" || :
+    else
+        : > "$tmp"
+    fi
+}
+case "$path" in
+    "/$TOKEN"|"/$TOKEN/")
+        size=$(wc -c < /etc/installnet-web/index.html | tr -dc '0-9')
+        [ -n "$size" ] || size=0
+        printf 'HTTP/1.0 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %s\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n' "$size"
+        cat /etc/installnet-web/index.html
+        ;;
+    "/$TOKEN/log")
+        read_log
+        total=$(wc -l < "$tmp" | tr -dc '0-9')
+        [ -n "$total" ] || total=0
+        from=$(printf '&%s&\n' "$query" | sed -n 's/.*&from=\([0-9][0-9]*\).*/\1/p' | sed 's/[^0-9]//g' | sed 's/^0*//')
+        [ -n "$from" ] || from=0
+        [ "$from" -gt "$total" ] && from=0
+        printf 'HTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nX-Log-Lines: %s\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n' "$total"
+        if [ "$total" -gt "$from" ]; then
+            tail -n +"$((from + 1))" "$tmp"
+        fi
+        ;;
+    "/$TOKEN/errors")
+        read_log
+        printf 'HTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n'
+        grep -iE 'error|fail|fatal|unable|timeout|out of memory|not found' "$tmp" | tail -n 120 || :
+        ;;
+    "/$TOKEN/status")
+        printf 'HTTP/1.0 200 OK\r\nContent-Type: text/plain; charset=utf-8\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nConnection: close\r\n\r\n'
+        echo '--- Memory ---'
+        free 2>&1 || :
+        echo '--- Network ---'
+        ip addr 2>&1 || :
+        ip route 2>&1 || :
+        ip -6 route 2>&1 || :
+        if [ -r /etc/resolv.conf ]; then cat /etc/resolv.conf; else echo 'DNS not configured yet.'; fi
+        echo '--- Disk ---'
+        cat /proc/partitions 2>&1 || :
+        df -h 2>&1 || :
+        echo '--- Processes ---'
+        ps 2>&1 || :
+        ;;
+    *)
+        send_text "404 Not Found" "Not Found"
+        ;;
+esac
+DI_HTTPD
+	} >"$cfg/httpd" || die 'Cannot stage installer web server.'
+	chmod 755 "$cfg/httpd" || die 'Cannot enable installer web server.'
+	cat >"$cfg/index.html" <<'DI_HTML' || die 'Cannot stage installer web page.'
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>InstallNET 安装日志</title>
+<link rel="icon" href="data:,">
+<style>
+:root{--bg:#0d1117;--panel:#161b22;--border:#30363d;--fg:#e6edf3;--muted:#8b949e;--ok:#3fb950;--warn:#d29922;--err:#f85149;--accent:#58a6ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--fg);font:13px/1.5 ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;height:100vh;display:flex;flex-direction:column}
+header{background:var(--panel);border-bottom:1px solid var(--border);padding:8px 12px;display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+.title{font-weight:700;color:var(--accent);margin-right:4px}
+.pill{padding:2px 8px;border-radius:999px;font-size:12px;background:#21262d;color:var(--muted)}
+.pill.ok{color:var(--ok)}.pill.err{color:var(--err)}
+.tabs,.ops{display:flex;gap:6px;align-items:center;flex-wrap:wrap}
+.ops{margin-left:auto}
+button,input[type=text]{background:#21262d;color:var(--fg);border:1px solid var(--border);border-radius:6px;padding:4px 9px;font:inherit;font-size:12px}
+button{cursor:pointer}
+button:hover{border-color:var(--accent)}
+button.active{background:#1f6feb;border-color:#1f6feb;color:#fff}
+label{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--muted);cursor:pointer}
+#out{margin:0;padding:12px;flex:1;overflow:auto;white-space:pre-wrap;word-break:break-all;font-size:12.5px}
+.empty{color:var(--muted)}
+</style>
+</head>
+<body>
+<header>
+  <span class="title">InstallNET</span>
+  <span id="state" class="pill">连接中…</span>
+  <span id="meta" class="pill">0 行</span>
+  <div class="tabs">
+    <button data-tab="log" class="active">实时日志</button>
+    <button data-tab="errors">错误筛选</button>
+    <button data-tab="status">系统与网络</button>
+  </div>
+  <div class="ops">
+    <input id="filter" type="text" placeholder="搜索关键字">
+    <label><input id="auto" type="checkbox" checked>自动滚动</label>
+    <button id="pause">暂停</button>
+    <button id="copy">复制</button>
+  </div>
+</header>
+<pre id="out" class="empty">正在等待安装器日志…</pre>
+<script>
+(()=>{
+const base=location.pathname.replace(/\/$/,'');
+const out=document.getElementById('out'),state=document.getElementById('state'),meta=document.getElementById('meta');
+const filter=document.getElementById('filter'),auto=document.getElementById('auto'),pauseBtn=document.getElementById('pause'),copyBtn=document.getElementById('copy');
+let tab='log',paused=false,lineCount=0,logLines=[],snapText='',timer=null;
+function setState(text,cls){state.textContent=text;state.className='pill '+(cls||'');}
+function render(){
+  const q=filter.value.trim().toLowerCase();
+  const src=tab==='log'?logLines:snapText.split('\n');
+  const shown=q?src.filter(l=>l.toLowerCase().includes(q)):src;
+  const text=shown.join('\n');
+  out.textContent=text||(q?'无匹配内容':'暂无数据');
+  out.className=text?'':'empty';
+  meta.textContent=tab==='log'?lineCount+' 行':(text?shown.length+' 行':'0 行');
+  if(auto.checked)out.scrollTop=out.scrollHeight;
+}
+async function poll(){
+  if(paused){schedule(1000);return;}
+  try{
+    const url=tab==='log'?base+'/log?from='+lineCount:base+'/'+tab;
+    const res=await fetch(url,{cache:'no-store'});
+    if(!res.ok)throw new Error('HTTP '+res.status);
+    const body=await res.text();
+    if(tab==='log'){
+      const total=parseInt(res.headers.get('X-Log-Lines')||'0',10)||0;
+      if(total<lineCount){logLines=[];lineCount=0;}
+      if(body){
+        const parts=body.replace(/\n$/,'').split('\n');
+        logLines=logLines.concat(parts);
+        if(logLines.length>4000)logLines=logLines.slice(-4000);
+      }
+      lineCount=total;
+    }else{snapText=body;}
+    setState('实时连接','ok');
+    render();
+    schedule(tab==='log'?1000:3000);
+  }catch(e){
+    setState('连接断开（系统可能已完成安装并正在重启）','err');
+    schedule(3000);
+  }
+}
+function schedule(ms){clearTimeout(timer);timer=setTimeout(poll,ms);}
+document.querySelectorAll('.tabs button').forEach(b=>b.onclick=()=>{
+  document.querySelectorAll('.tabs button').forEach(x=>x.classList.toggle('active',x===b));
+  tab=b.dataset.tab;snapText='';render();poll();
+});
+filter.oninput=render;
+pauseBtn.onclick=()=>{paused=!paused;pauseBtn.textContent=paused?'继续':'暂停';if(!paused)poll();};
+copyBtn.onclick=async()=>{
+  try{await navigator.clipboard.writeText(out.textContent||'');copyBtn.textContent='已复制';setTimeout(()=>copyBtn.textContent='复制',1200);}
+  catch(e){const s=window.getSelection(),r=document.createRange();r.selectNodeContents(out);s.removeAllRanges();s.addRange(r);}
+};
+poll();
+})();
+</script>
+</body>
+</html>
+DI_HTML
+	chmod 644 "$cfg/index.html" || die 'Cannot set installer web page permissions.'
+	cat >"$start/S55installnet-web" <<DI_START || die 'Cannot stage installer web startup.'
+#!/bin/sh
+# Run independently of netcfg and debconf. Wildcard listeners become reachable
+# when the installer obtains a route. Never start this server in /target.
+/etc/installnet-web/httpd --watch </dev/null >/dev/null 2>&1 &
+logger -t installnet-web 'Installer web log listening on port $webPort.'
+exit 0
+DI_START
+	chmod 755 "$start/S55installnet-web" || die 'Cannot enable installer web startup.'
+}
+
+function showDebugWeb() {
+	local host portSuffix=''
+	if [[ -n ${IPv4:-} && ${IPStackType:-} != IPv6Stack ]]; then
+		host=$IPv4
+	elif [[ -n ${ip6Addr:-} ]]; then
+		host="[$ip6Addr]"
+	else
+		host=HOST
+	fi
+	[[ $webPort == 80 ]] || portSuffix=":$webPort"
+	printf '\n[Installer Web Log] Read-only live progress (during installation only).\n'
+	printf 'URL: http://%s%s/%s\n' "$host" "$portSuffix" "$webPath"
+	printf 'Note: NAT/firewall hosts must forward external TCP to port %s. Disappears after reboot.\n' "$webPort"
+}
+
+validateDebugWeb
+function writeRaidEfiSync() {
+	local out="$bootWork/boot/installnet-sync-efi"
+	{
+		printf '#!/bin/sh\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\nexport PATH\nFALLBACK_DISKS="%s"\n' "$AllDisks"
+		cat <<'INSTALLNET_SYNC_EFI'
+log() { logger -t installnet-efi "$@"; }
+if [ ! -d /target/boot/efi/EFI ]; then
+    log "No /target/boot/efi/EFI found; skipping secondary ESP sync."
+    exit 0
+fi
+log "Reinstalling GRUB EFI on primary ESP with removable fallback."
+in-target grub-install --efi-directory=/boot/efi --force-extra-removable --recheck >/dev/null 2>&1 || log "grub-install reported non-zero (continuing)."
+in-target update-grub >/dev/null 2>&1 || log "update-grub reported non-zero (continuing)."
+primary=$(sed -n 's|^\([^ ]*\) /target/boot/efi .*|\1|p' /proc/mounts | head -n 1)
+log "Primary ESP: ${primary:-unknown}"
+if [ -z "$primary" ]; then
+    log "Cannot determine primary ESP; skipping secondary ESP sync for safety."
+    in-target update-initramfs -u -k all >/dev/null 2>&1 || true
+    exit 0
+fi
+if [ -f /target/boot/efi/EFI/debian/grubx64.efi ] && [ ! -f /target/boot/efi/EFI/BOOT/BOOTX64.EFI ]; then
+    mkdir -p /target/boot/efi/EFI/BOOT && cp /target/boot/efi/EFI/debian/grubx64.efi /target/boot/efi/EFI/BOOT/BOOTX64.EFI || true
+elif [ -f /target/boot/efi/EFI/debian/grubaa64.efi ] && [ ! -f /target/boot/efi/EFI/BOOT/BOOTAA64.EFI ]; then
+    mkdir -p /target/boot/efi/EFI/BOOT && cp /target/boot/efi/EFI/debian/grubaa64.efi /target/boot/efi/EFI/BOOT/BOOTAA64.EFI || true
+fi
+loader=""
+for cand in EFI/debian/shimx64.efi EFI/debian/grubx64.efi EFI/debian/shimaa64.efi EFI/debian/grubaa64.efi EFI/BOOT/BOOTX64.EFI EFI/BOOT/BOOTAA64.EFI; do
+    if [ -f "/target/boot/efi/$cand" ]; then
+        loader="\\$(printf '%s' "$cand" | tr '/' '\\')"
+        break
+    fi
+done
+log "Detected EFI loader: ${loader:-none}"
+disks=""
+seen=" "
+for slave in /sys/block/md*/slaves/*; do
+    [ -e "$slave" ] || continue
+    part=${slave##*/}
+    case "$part" in
+        nvme*n*p*|mmcblk*p*|loop*p*) disk=${part%p*} ;;
+        *) disk=$(printf '%s' "$part" | sed 's/[0-9][0-9]*$//') ;;
+    esac
+    [ -n "$disk" ] || continue
+    case "$seen" in *" $disk "*) continue ;; esac
+    seen="$seen$disk "
+    disks="$disks $disk"
+done
+if [ -z "$disks" ]; then
+    for d in $FALLBACK_DISKS; do
+        disk=${d#/dev/}
+        [ -n "$disk" ] || continue
+        case "$seen" in *" $disk "*) continue ;; esac
+        seen="$seen$disk "
+        disks="$disks $disk"
+    done
+fi
+mp="/tmp/efi-sync"
+mkdir -p "$mp" || exit 0
+for disk in $disks; do
+    case "$disk" in
+        nvme*n*|mmcblk*|loop*) dev="/dev/${disk}p1" ;;
+        *) dev="/dev/${disk}1" ;;
+    esac
+    [ "$dev" = "$primary" ] && continue
+    [ -b "$dev" ] || { log "Skipping missing block device $dev."; continue; }
+    mounted=0
+    if mount -t vfat "$dev" "$mp" 2>/dev/null; then
+        mounted=1
+    else
+        uuid=$(blkid -s UUID -o value "$dev" 2>/dev/null || blkid "$dev" 2>/dev/null | sed -n 's/.*UUID="\([^"]*\)".*/\1/p' | head -n 1)
+        if [ -n "$uuid" ] && [ -r /target/etc/fstab ] && grep -Fq "$uuid" /target/etc/fstab; then
+            log "Skipping format of $dev: UUID $uuid is referenced in /target/etc/fstab."
+            continue
+        fi
+        log "Formatting unmounted secondary ESP $dev as FAT32."
+        if command -v mkfs.vfat >/dev/null 2>&1; then
+            mkfs.vfat -F 32 "$dev" >/dev/null 2>&1 || { log "mkfs.vfat failed on $dev."; continue; }
+        elif command -v mkdosfs >/dev/null 2>&1; then
+            mkdosfs -F 32 "$dev" >/dev/null 2>&1 || { log "mkdosfs failed on $dev."; continue; }
+        else
+            in-target mkfs.vfat -F 32 "$dev" >/dev/null 2>&1 || { log "in-target mkfs.vfat failed on $dev."; continue; }
+        fi
+        mount -t vfat "$dev" "$mp" 2>/dev/null && mounted=1
+    fi
+    if [ "$mounted" = 1 ]; then
+        if rm -rf "$mp/EFI" && cp -r /target/boot/efi/EFI "$mp/"; then
+            sync
+            log "Synced /target/boot/efi/EFI to $dev."
+        else
+            log "Failed copying EFI directory to $dev."
+        fi
+        umount "$mp" 2>/dev/null || log "Failed unmounting $mp after syncing $dev."
+    else
+        log "Could not mount $dev; skipping EFI sync."
+        continue
+    fi
+    if [ -n "$loader" ]; then
+        in-target efibootmgr --create --gpt --disk "/dev/$disk" --part 1 --label "debian-$disk" --loader "$loader" >/dev/null 2>&1 &&
+            log "Registered UEFI boot entry debian-$disk for $loader." ||
+            log "efibootmgr failed for /dev/$disk (continuing)."
+    fi
+done
+rmdir "$mp" 2>/dev/null || true
+log "Updating initramfs in target for mdadm RAID boot."
+in-target update-initramfs -u -k all >/dev/null 2>&1 || log "update-initramfs reported non-zero (continuing)."
+exit 0
+INSTALLNET_SYNC_EFI
+	} >"$out" || return 1
+	chmod 755 "$out" && bash -n "$out" || return 1
+}
+
 
 # Fail before changing the host: no bundled EL10 cloud image exists.
 if [[ ${useCloudImage:-0} == 1 && -z $tmpURL && ${tmpDIST%%[.-]*} == 10 ]]; then
@@ -485,6 +869,20 @@ function selectMirror() {
 	[ $mirrorStatus -eq 1 ] && echo "$Current" || exit 1
 }
 
+# Route attributes such as nhid may precede via. Match the exact device.
+function defaultRouteField() {
+	awk -v iface="$1" -v key="$2" '
+		$1 == "default" || $1 == "nexthop" {
+			dev = value = ""
+			for (i = 1; i < NF; i++) {
+				if ($i == "nexthop") dev = value = ""
+				if ($i == "dev") dev = $(i+1)
+				if ($i == key) value = $(i+1)
+				if (dev == iface && dev != "" && value != "") { print value; exit }
+			}
+		}'
+}
+
 function getIPv4Address() {
 	# Differences from scope link, scope host and scope global of IPv4, reference: https://qiita.com/testnin2/items/7490ff01a4fe1c7ad61f
 	allI4Addrs=$(ip -4 addr show | grep -wA 1024 "$interface4" | grep -w "$interface4" | grep -wv "lo\|host" | grep -w "inet" | grep -w "scope global*\|link*" | awk -F " " '{for (i=2;i<=NF;i++)printf("%s ", $i);print ""}' | awk '{print$1}')
@@ -506,7 +904,7 @@ function getIPv4Address() {
 	# But installer said the correct gateway should be 5.45.76.1, in a typical network, for example, your home,
 	# the default gateway is the same as the first route hop of the machine, it may be 192.168.0.1.
 	# If possible, we should configure out the real available gateway of the network.
-	FirstRoute=$(ip -4 route show default | grep -iv "warp\|wgcf\|wg[0-9]\|docker[0-9]" | grep -w "via" | grep -w "dev $interface4*" | head -n 1 | awk -F " " '{for (i=3;i<=NF;i++)printf("%s ", $i);print ""}' | awk '{print$1}')
+	FirstRoute=$(ip -4 route show default | defaultRouteField "$interface4" via)
 	# We should find it in ARP, the first hop IP and gateway IP is managed by the same device, use device mac address to configure it out.
 	RouterMac=$(arp -n | grep "$FirstRoute" | awk '{print$3}')
 	FrFirst=$(echo "$FirstRoute" | cut -d'.' -f 1,2)
@@ -897,16 +1295,21 @@ d-i mdadm/boot_degraded boolean true")
 			# This is a particularly fatal for those servers which has no permission to access VNC in website back-end management and impossible to manipulate UEFI boot manager to boot the system normally.
 			if [[ "$EfiSupport" == "enabled" ]]; then
 				FormatDisk=$(echo -e "$RaidRecipes
+d-i partman-auto/choose_recipe select multiraid
 d-i partman-auto-raid/recipe string     \
     1  $2 0 ext4 /boot $AllDisksPart2 . \
     $1 $2 0 ext4 /     $AllDisksPart3 .
-d-i partman-auto/expert_recipe string multiraid ::                                                            \
-    538  100 1076 free \$bootable{ } \$primary{ } method{ efi } \$iflabel{ gpt } \$reusemethod{ } format{ } . \
-    1076 150 2152 raid               \$primary{ } method{ raid } .                                            \
-    100  200 -1   raid               \$primary{ } method{ raid } .
+d-i partman-auto/expert_recipe string multiraid ::                                      \
+    538  100 1076 free \$primary{ } \$iflabel{ gpt } method{ efi } format{ } .          \
+    1076 150 2152 raid \$primary{ } method{ raid } .                                    \
+    100  200 -1   raid \$primary{ } method{ raid } .
 d-i partman-efi/non_efi_system boolean true
+d-i partman-basicfilesystems/choose_label string gpt
+d-i partman-basicfilesystems/default_label string gpt
 d-i partman-partitioning/choose_label select gpt
-d-i partman-partitioning/default_label string gpt")
+d-i partman-partitioning/default_label string gpt
+d-i partman/choose_label string gpt
+d-i partman/default_label string gpt")
 			else
 				# GPT table partition should not be included in BIOS Raid recipes so that it will cause Debian installer "Unable to install GRUB in /dev/sda" by installing grub.
 				FormatDisk=$(echo -e "$RaidRecipes
@@ -1918,10 +2321,9 @@ function getIPv6Address() {
 	collectAllIpv6Addresses "$i6AddrNum"
 	ip6Addr=$(echo ${i6Addr} | cut -d'/' -f1)
 	ip6Mask=$(echo ${i6Addr} | cut -d'/' -f2)
-	ip6Gate=$(ip -6 route show default | grep -iv "warp\|wgcf\|wg[0-9]\|docker[0-9]" | grep -w "$interface6" | grep -w "via" | grep "dev" | head -n 1 | awk -F " " '{for (i=3;i<=NF;i++)printf("%s ", $i);print ""}' | awk '{print$1}')
-	# Get real IPv6 subnet of current System
-	actualIp6Prefix=$(ip -6 route show | grep -iv "warp\|wgcf\|wg[0-9]\|docker[0-9]" | grep -w "$interface6" | grep -v "default" | grep -v "multicast" | grep -P '../[0-9]{1,3}' | head -n 1 | awk '{print $1}' | awk -F '/' '{print $2}')
-	[[ -z "$actualIp6Prefix" || "$i6AddrNum" -ge "2" ]] && actualIp6Prefix="$ip6Mask"
+	ip6Gate=$(ip -6 route show default | defaultRouteField "$interface6" via)
+	# Use the chosen address prefix, never a different route such as fe80::/64.
+	actualIp6Prefix="$ip6Mask"
 	transferIPv6AddressFormat "$ip6Addr" "$ip6Gate"
 }
 
@@ -2570,6 +2972,8 @@ function getInterface() {
 				NetCfgFile="$FileName"
 				NetCfgDir="$FileDirection"
 				NetCfgWhole="$NetCfgDir$NetCfgFile"
+			elif [[ $(defaultRouteField "$interface4" proto <<<"$default4Route") == dhcp || $(defaultRouteField "$interface6" proto <<<"$default6Route") =~ ^(dhcp|ra)$ ]]; then
+				networkManagerType="runtime"
 			else
 				echo -ne "\n[${red}Error${plain}] Invalid network configuration!\n"
 				exit 1
@@ -2705,7 +3109,7 @@ function checkDHCP() {
 				fi
 			fi
 		elif [[ "$1" == 'Debian' ]] || [[ "$1" == 'Kali' ]] || [[ "$1" == 'Ubuntu' ]] || [[ "$1" == 'AlpineLinux' ]]; then
-			if [[ "$networkManagerType" == "ifupdown" ]]; then
+			if [[ "$networkManagerType" == "ifupdown" && -n "$NetCfgWhole" ]]; then
 				# Debian network configs may be deposited in the following directions.
 				# /etc/network/interfaces or /etc/network/interfaces.d/interface or /run/network/interfaces.d/interface
 				if [[ "$3" == "IPv4Stack" ]]; then
@@ -2747,6 +3151,12 @@ function checkDHCP() {
 		fi
 		rm -rf "$tmpNetcfgDir"
 	}
+	if [[ -z $tmpDHCP && -z $NetCfgWhole && -n $IPv4DhcpStatus && $(defaultRouteField "$interface4" proto <<<"$default4Route") == dhcp ]]; then
+		Network4Config="isDHCP"
+	fi
+	if [[ -z $tmpDHCP && -z $NetCfgWhole && -n $IPv6DhcpStatus && $(defaultRouteField "$interface6" proto <<<"$default6Route") =~ ^(dhcp|ra)$ ]]; then
+		Network6Config="isDHCP"
+	fi
 	[[ -z "$IPv4DhcpStatus" ]] && Network4Config="isStatic"
 	[[ -z "$IPv6DhcpStatus" ]] && Network6Config="isStatic"
 	[[ "$Network4Config" == "" ]] && Network4Config="isStatic"
@@ -2770,8 +3180,8 @@ function setDhcpOrStatic() {
 # $1 is "in-target", $2 is "/etc/network/interfaces", $3 is "/etc/sysctl.d/99-sysctl.conf".
 function DebianModifiedPreseed() {
 	if [[ "$linux_relese" == 'debian' ]] || [[ "$linux_relese" == 'kali' ]]; then
-		debianConfFileDir="https://raw.githubusercontent.com/leitbogioro/Tools/master/Linux_reinstall/Debian"
-		debianConfFileDirCn="https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/Debian"
+		debianConfFileDir="https://raw.githubusercontent.com/Tony-Yes/Tools/master/Linux_reinstall/Debian"
+		debianConfFileDirCn="https://raw.githubusercontent.com/Tony-Yes/Tools/master/Linux_reinstall/Debian"
 		# Must use ";" instead of using "&&", "echo -e" etc to combine multiple commands, or write text in files, recommend sed.
 		# Can't pass parameters correctly in preseed environment.
 		# DebianVimVer=`ls -a /usr/share/vim | grep vim[0-9]`
@@ -2933,7 +3343,8 @@ function DebianModifiedPreseed() {
 		CreateSoftLinkToGrub2FromGrub1="$1 ln -s /boot/grub/ /boot/grub2;"
 		# Statement of "grub-pc/timeout" in "preseed.cfg" is only valid for BIOS.
 		[[ "$EfiSupport" == "enabled" ]] && SetGrubTimeout="$1 sed -ri 's/GRUB_TIMEOUT=5/GRUB_TIMEOUT=3/g' /etc/default/grub; $1 sed -ri 's/set timeout=5/set timeout=3/g' /boot/grub/grub.cfg;" || SetGrubTimeout=""
-		export DebianModifiedProcession="${AptUpdating} ${InstallComponents} ${DisableCertExpiredCheck} ${ChangeBashrc} ${VimSupportCopy} ${VimIndentEolStart} ${ModifyMOTD} ${BurnIrregularIpv4Gate} ${BurnIrregularIpv6Gate} ${SupportIPv6orIPv4} ${ReplaceActualIpPrefix} ${AutoPlugInterfaces} ${EnableSSH} ${ReviseMOTD} ${SupportZSH} ${EnableFail2ban} ${WriteSysctlConf} ${EnableBBR} ${DnsChangePermanently} ${CreateSoftLinkToGrub2FromGrub1} ${SetGrubTimeout}"
+		[[ "$EfiSupport" == "enabled" && -n "$setRaid" && "$disksNum" -ge "2" ]] && SyncRaidEfi='/bin/sh /installnet-sync-efi;' || SyncRaidEfi=""
+		export DebianModifiedProcession="${AptUpdating} ${InstallComponents} ${DisableCertExpiredCheck} ${ChangeBashrc} ${VimSupportCopy} ${VimIndentEolStart} ${ModifyMOTD} ${BurnIrregularIpv4Gate} ${BurnIrregularIpv6Gate} ${SupportIPv6orIPv4} ${ReplaceActualIpPrefix} ${AutoPlugInterfaces} ${EnableSSH} ${ReviseMOTD} ${SupportZSH} ${EnableFail2ban} ${WriteSysctlConf} ${EnableBBR} ${DnsChangePermanently} ${CreateSoftLinkToGrub2FromGrub1} ${SetGrubTimeout} ${SyncRaidEfi}"
 	fi
 }
 
@@ -4223,7 +4634,7 @@ sed -ri 's/^#?Port.*/Port '${sshPORT}'/g' /mnt/etc/ssh/sshd_config
 # Hack cloud init.
 # Note: this trick has a great effect on Ubuntu 20.04+, AlmaLinux / Rocky 9+ in almost any cloud platforms but unfortunately it
 # is not suitable for Rocky 8 otherwise cloud init will meet a fatal may because of the lower version of python3.6(others are 3.9).
-# More details: https://github.com/leitbogioro/Tools/blob/master/Linux_reinstall/Ubuntu/ubuntuInit.sh
+# More details: https://github.com/Tony-Yes/Tools/blob/master/Linux_reinstall/Ubuntu/ubuntuInit.sh
 [[ "$RedHatSeries" -ge "9" ]] && {
 	utilProgram=$(find /mnt/usr/lib/python* -name "util.py" | grep "cloudinit" | head -n 1)
 	sed -ri 's/iso9660/osi9876/g' $utilProgram
@@ -4509,8 +4920,14 @@ echo -ne "\n${aoiBlue}# Hostname${plain}\n\n"
 echo "$HostName"
 
 if [[ $targetRelese == Windows || ( -z $targetRelese && $ddMode == 1 ) ]]; then
-	# Arbitrary images own their credentials. Do not advertise an unused password.
+	# Images keep their own credentials; never display a temporary installer password.
 	myPASSWORD='!'
+	if [[ -z $targetRelese && $setAutoConfig == 1 ]]; then
+		# Debian user-setup prompts on '!' with root-login enabled, before the DD hook.
+		tmpWORD=''
+		preparePassword
+		unset tmpWORD
+	fi
 else
 	preparePassword
 fi
@@ -4748,13 +5165,8 @@ if [[ "$setNetbootXyz" == "1" ]]; then
 	fi
 	# NetbootXYZ set to boot from an existing Linux installation using GRUB
 	# Reference: https://netboot.xyz/docs/booting/grub
-	if [[ "$IsCN" == "cn" ]]; then
-		NetbootXyzUrl="https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/RedHat/NetbootXyz/netboot.xyz.iso"
-		NetbootXyzGrub="https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/RedHat/NetbootXyz/60_grub-imageboot"
-	else
-		NetbootXyzUrl="https://boot.netboot.xyz/ipxe/netboot.xyz.iso"
-		NetbootXyzGrub="https://raw.githubusercontent.com/formorer/grub-imageboot/master/bin/60_grub-imageboot"
-	fi
+	NetbootXyzUrl="https://boot.netboot.xyz/ipxe/netboot.xyz.iso"
+	NetbootXyzGrub="https://raw.githubusercontent.com/formorer/grub-imageboot/master/bin/60_grub-imageboot"
 	[[ ! -d "/boot/images/" ]] && mkdir /boot/images/
 	rm -rf /boot/images/netboot.xyz.iso
 	echo -ne "[${yellow}Mirror${plain}] $NetbootXyzUrl\n"
@@ -4889,7 +5301,12 @@ if [[ "$linux_relese" == 'debian' ]] || [[ "$linux_relese" == 'kali' ]] || [[ "$
 	fi
 	if [[ "$disksNum" -ge "2" ]] && [[ -n "$setRaid" ]]; then
 		sed -i 's/d-i partman\/early_command.*//g' "${bootWork}/boot/preseed.cfg"
-		sed -ri "/d-i grub-installer\/bootdev.*/c\d-i grub-installer\/bootdev string $AllDisks" "${bootWork}/boot/preseed.cfg"
+		if [[ "$EfiSupport" == "enabled" ]]; then
+			sed -ri "/d-i grub-installer\/bootdev.*/c\d-i grub-installer\/bootdev string default" "${bootWork}/boot/preseed.cfg"
+			writeRaidEfiSync || die 'Cannot stage UEFI RAID ESP sync helper.'
+		else
+			sed -ri "/d-i grub-installer\/bootdev.*/c\d-i grub-installer\/bootdev string $AllDisks" "${bootWork}/boot/preseed.cfg"
+		fi
 	fi
 	# Debian 8 and former or Raid mode don't support xfs.
 	[[ "$DebianDistNum" -le "8" || -n "$setRaid" ]] && sed -i '/d-i\ partman\/default_filesystem string xfs/d' "${bootWork}/boot/preseed.cfg"
@@ -4974,11 +5391,9 @@ elif [[ "$linux_relese" == 'alpinelinux' ]]; then
 	echo "ipv6" >>"${bootWork}/boot/etc/modules"
 	if [[ "$setAutoConfig" == "1" ]]; then
 		if [[ "$IsCN" == "cn" ]]; then
-			alpineInstallOrDdAdditionalFiles "https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/Alpine/alpineInit.sh" "https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/Alpine/network/resolv_cn.conf" "https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/Alpine/motd.sh" "mirrors.ustc.edu.cn" "mirrors.tuna.tsinghua.edu.cn" "https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/Ubuntu/ubuntuInit.sh" "https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/Windows/windowsInit.sh" "https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/Windows/SetupComplete.bat" "https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/RedHat/RHELinit.sh" "mirrors.ustc.edu.cn"
+			alpineInstallOrDdAdditionalFiles "https://raw.githubusercontent.com/Tony-Yes/Tools/master/Linux_reinstall/Alpine/alpineInit.sh" "https://raw.githubusercontent.com/Tony-Yes/Tools/master/Linux_reinstall/Alpine/network/resolv_cn.conf" "https://raw.githubusercontent.com/Tony-Yes/Tools/master/Linux_reinstall/Alpine/motd.sh" "mirrors.ustc.edu.cn" "mirrors.tuna.tsinghua.edu.cn" "https://raw.githubusercontent.com/Tony-Yes/Tools/master/Linux_reinstall/Ubuntu/ubuntuInit.sh" "https://raw.githubusercontent.com/Tony-Yes/Tools/master/Linux_reinstall/Windows/windowsInit.sh" "https://raw.githubusercontent.com/Tony-Yes/Tools/master/Linux_reinstall/Windows/SetupComplete.bat" "https://raw.githubusercontent.com/Tony-Yes/Tools/master/Linux_reinstall/RedHat/RHELinit.sh" "mirrors.ustc.edu.cn"
 		else
-			alpineInstallOrDdAdditionalFiles "https://raw.githubusercontent.com/leitbogioro/Tools/master/Linux_reinstall/Alpine/alpineInit.sh" "https://raw.githubusercontent.com/leitbogioro/Tools/master/Linux_reinstall/Alpine/network/resolv.conf" "https://raw.githubusercontent.com/leitbogioro/Tools/master/Linux_reinstall/Alpine/motd.sh" "archive.ubuntu.com" "ports.ubuntu.com" "https://raw.githubusercontent.com/leitbogioro/Tools/master/Linux_reinstall/Ubuntu/ubuntuInit.sh" "https://raw.githubusercontent.com/leitbogioro/Tools/master/Linux_reinstall/Windows/windowsInit.sh" "https://raw.githubusercontent.com/leitbogioro/Tools/master/Linux_reinstall/Windows/SetupComplete.bat" "https://raw.githubusercontent.com/leitbogioro/Tools/master/Linux_reinstall/RedHat/RHELinit.sh" "security.ubuntu.com"
-			# Reserved alternative mirror comes from gitlab.com of initial files for engineering, if you are not fascinated with debugging, don't uncomment with them!
-			# alpineInstallOrDdAdditionalFiles "https://gitlab.com/leitbogioro/Tools/-/raw/main/Linux_reinstall/Alpine/alpineInit.sh" "https://gitlab.com/leitbogioro/Tools/-/raw/main/Linux_reinstall/Alpine/network/resolv.conf" "https://gitlab.com/leitbogioro/Tools/-/raw/main/Linux_reinstall/Alpine/motd.sh" "archive.ubuntu.com" "ports.ubuntu.com" "https://gitlab.com/leitbogioro/Tools/-/raw/main/Linux_reinstall/Ubuntu/ubuntuInit.sh" "https://gitlab.com/leitbogioro/Tools/-/raw/main/Linux_reinstall/Windows/windowsInit.sh" "https://gitlab.com/leitbogioro/Tools/-/raw/main/Linux_reinstall/Windows/SetupComplete.bat" "https://gitlab.com/leitbogioro/Tools/-/raw/main/Linux_reinstall/RedHat/RHELinit.sh" "security.ubuntu.com"
+			alpineInstallOrDdAdditionalFiles "https://raw.githubusercontent.com/Tony-Yes/Tools/master/Linux_reinstall/Alpine/alpineInit.sh" "https://raw.githubusercontent.com/Tony-Yes/Tools/master/Linux_reinstall/Alpine/network/resolv.conf" "https://raw.githubusercontent.com/Tony-Yes/Tools/master/Linux_reinstall/Alpine/motd.sh" "archive.ubuntu.com" "ports.ubuntu.com" "https://raw.githubusercontent.com/Tony-Yes/Tools/master/Linux_reinstall/Ubuntu/ubuntuInit.sh" "https://raw.githubusercontent.com/Tony-Yes/Tools/master/Linux_reinstall/Windows/windowsInit.sh" "https://raw.githubusercontent.com/Tony-Yes/Tools/master/Linux_reinstall/Windows/SetupComplete.bat" "https://raw.githubusercontent.com/Tony-Yes/Tools/master/Linux_reinstall/RedHat/RHELinit.sh" "security.ubuntu.com"
 		fi
 		# Cloud init configurate documents and resources:
 		# Ubuntu cloud images:
@@ -4997,15 +5412,15 @@ elif [[ "$linux_relese" == 'alpinelinux' ]]; then
 		# https://askubuntu.com/questions/1051655/convert-etc-network-interfaces-to-netplan
 		# disable cloud init service when next restart
 		# https://cloudinit.readthedocs.io/en/latest/howto/disable_cloud_init.html
-		alpineNetcfgMirrorCn="https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/Alpine/network/"
-		alpineNetcfgMirror="https://raw.githubusercontent.com/leitbogioro/Tools/master/Linux_reinstall/Alpine/network/"
+		alpineNetcfgMirrorCn="https://raw.githubusercontent.com/Tony-Yes/Tools/master/Linux_reinstall/Alpine/network/"
+		alpineNetcfgMirror="https://raw.githubusercontent.com/Tony-Yes/Tools/master/Linux_reinstall/Alpine/network/"
 		[[ "$targetRelese" == 'Ubuntu' ]] && {
-			ubuntuCloudinitMirrorCn="https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/Ubuntu/CloudInit/"
-			ubuntuCloudinitMirror="https://raw.githubusercontent.com/leitbogioro/Tools/master/Linux_reinstall/Ubuntu/CloudInit/"
+			ubuntuCloudinitMirrorCn="https://raw.githubusercontent.com/Tony-Yes/Tools/master/Linux_reinstall/Ubuntu/CloudInit/"
+			ubuntuCloudinitMirror="https://raw.githubusercontent.com/Tony-Yes/Tools/master/Linux_reinstall/Ubuntu/CloudInit/"
 		}
 		[[ "$targetRelese" == 'AlmaLinux' || "$targetRelese" == 'Rocky' ]] && {
-			rhelCloudinitMirrorCn="https://gitee.com/mb9e8j2/Tools/raw/master/Linux_reinstall/RedHat/CloudInit/"
-			rhelCloudinitMirror="https://raw.githubusercontent.com/leitbogioro/Tools/master/Linux_reinstall/RedHat/CloudInit/"
+			rhelCloudinitMirrorCn="https://raw.githubusercontent.com/Tony-Yes/Tools/master/Linux_reinstall/RedHat/CloudInit/"
+			rhelCloudinitMirror="https://raw.githubusercontent.com/Tony-Yes/Tools/master/Linux_reinstall/RedHat/CloudInit/"
 		}
 		if [[ "$IPStackType" == "IPv4Stack" ]]; then
 			if [[ "$Network4Config" == "isDHCP" ]]; then
@@ -5505,6 +5920,7 @@ EOF
 fi
 
 fi
+if [[ $webLog == 1 ]]; then prepareDebugWeb; fi
 if [[ $setNetbootXyz == 0 ]]; then
 	(set -o pipefail; find . -print0 | cpio --null -o -H newc | gzip -1 >"${bootWork}/initrd.img") || die 'Cannot repack initramfs.'
 	[[ -s "${bootWork}/vmlinuz" ]] && gzip -t "${bootWork}/initrd.img" || die 'Invalid boot artifacts.'
@@ -5920,5 +6336,6 @@ fi
 	fi
 }
 
+if [[ $webLog == 1 && -n $webPath ]]; then showDebugWeb; fi
 echo -ne "\n[${green}Finish${plain}] Input '${yellow}reboot${plain}' to continue the subsequential installation.\n"
 exit 0
