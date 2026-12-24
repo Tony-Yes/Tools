@@ -383,9 +383,11 @@ while [[ $# -ge 1 ]]; do
 done
 
 function shouldEnableDebugWeb() {
-	[[ $webLog == 1 && ${Relese:-Debian} == Debian && $ddMode == 0 && $setAutoConfig == 1 && $setNetbootXyz == 0 && $loaderMode == 0 ]] || return 1
-	local suite=${DIST:-$tmpDIST}; suite=${suite,,}
-	case $suite in ''|10|11|12|13|buster|bullseye|bookworm|trixie) return 0 ;; *) return 1 ;; esac
+	[[ $webLog == 1 && $setNetbootXyz == 0 ]] || return 1
+	if [[ $setAutoConfig == 0 && $ddMode == 0 ]]; then
+		case ${Relese:-} in CentOS|RockyLinux|AlmaLinux|Fedora) return 1 ;; esac
+	fi
+	return 0
 }
 
 function validateDebugWeb() {
@@ -395,7 +397,7 @@ function validateDebugWeb() {
 	fi
 	if ! shouldEnableDebugWeb; then
 		if [[ $webLogExplicit == 1 ]]; then
-			die '--web-port/--http-port requires native, automated Debian 10-13 installation.'
+			die '--web-port/--http-port is not supported with -netbootxyz or manual RedHat installation.'
 		fi
 		webLog=0
 		return 0
@@ -405,17 +407,67 @@ function validateDebugWeb() {
 	webPort=$((10#$webPort))
 }
 
-function prepareDebugWeb() {
-	shouldEnableDebugWeb || return 0
-	local ram="$bootWork/boot" cfg="$bootWork/boot/etc/installnet-web" start
-	[[ $linux_relese == debian && $ddMode == 0 && $setAutoConfig == 1 && $(cat "$ram/etc/default-release") == "$DIST" ]] || die 'Unexpected Debian installer image for web log.'
-	start="$ram/usr/lib/debian-installer-startup.d"
-	[[ -d $start ]] || start="$ram/lib/debian-installer-startup.d"
-	[[ -f $start/S60auto-install && ! -L $start ]] || die 'Unsupported Debian installer startup layout.'
-	[[ -e $ram/usr/bin/nc || -L $ram/usr/bin/nc || -e $ram/bin/nc || -L $ram/bin/nc ]] || die 'Installer image is missing nc for web log.'
-	webPath=$(openssl rand -hex 8) || die 'Cannot generate web log token.'
-	[[ $webPath =~ ^[0-9a-f]{16}$ ]] || die 'Invalid web log token.'
-	mkdir -m 755 "$cfg" || die 'Cannot create installer web log directory.'
+function isPrivateIPv4() {
+	local ip=$1 a b
+	[[ $ip =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+	a=$((10#${BASH_REMATCH[1]})); b=$((10#${BASH_REMATCH[2]}))
+	((a == 10 || a == 127 || a == 0)) && return 0
+	((a == 169 && b == 254)) && return 0
+	((a == 172 && b >= 16 && b <= 31)) && return 0
+	((a == 192 && b == 168)) && return 0
+	((a == 100 && b >= 64 && b <= 127)) && return 0
+	((a == 198 && (b == 18 || b == 19))) && return 0
+	return 1
+}
+
+function isPrivateIPv6() {
+	local ip=${1,,}
+	[[ $ip == :: || $ip == ::1 || $ip =~ ^(fc|fd|fe[89ab])[0-9a-f]{2}: ]] && return 0
+	return 1
+}
+
+function detectPublicWebHost() {
+	local cand url
+	if [[ ${IPStackType:-} != IPv6Stack ]]; then
+		if [[ -n ${IPv4:-} ]] && ! isPrivateIPv4 "$IPv4"; then
+			printf '%s\n' "$IPv4"; return 0
+		fi
+		for url in https://api.ip.sb/ip https://ifconfig.co/ip https://icanhazip.com; do
+			cand=$(curl -4 -fsS --connect-timeout 2 --max-time 4 "$url" 2>/dev/null | tr -d '[:space:]')
+			if [[ $cand =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] && ! isPrivateIPv4 "$cand"; then
+				printf '%s\n' "$cand"; return 0
+			fi
+		done
+		cand=$(dig -4 +short +time=2 +tries=1 TXT o-o.myaddr.l.google.com @ns1.google.com 2>/dev/null | tr -d '"\r\n ')
+		if [[ $cand =~ ^[0-9]{1,3}(\.[0-9]{1,3}){3}$ ]] && ! isPrivateIPv4 "$cand"; then
+			printf '%s\n' "$cand"; return 0
+		fi
+		printf '%s\n' "${IPv4:-HOST}"
+	else
+		if [[ -n ${ip6Addr:-} ]] && ! isPrivateIPv6 "$ip6Addr"; then
+			printf '[%s]\n' "$ip6Addr"; return 0
+		fi
+		for url in https://api.ip.sb/ip https://ifconfig.co/ip https://icanhazip.com; do
+			cand=$(curl -6 -fsS --connect-timeout 2 --max-time 4 "$url" 2>/dev/null | tr -d '[:space:]')
+			if [[ $cand =~ ^[0-9a-fA-F:]+$ && $cand == *:* ]] && ! isPrivateIPv6 "$cand"; then
+				printf '[%s]\n' "$cand"; return 0
+			fi
+		done
+		if [[ -n ${ip6Addr:-} ]]; then printf '[%s]\n' "$ip6Addr"; else printf 'HOST\n'; fi
+	fi
+}
+
+function showDebugWeb() {
+	local host portSuffix=''
+	host=$(detectPublicWebHost)
+	[[ $webPort == 80 ]] || portSuffix=":$webPort"
+	printf '\n[Installer Web Log] Read-only live progress (during installation only).\n'
+	printf 'URL: http://%s%s/%s\n' "$host" "$portSuffix" "$webPath"
+	printf 'Note: NAT/firewall hosts must forward external TCP to port %s. Disappears after reboot.\n' "$webPort"
+}
+
+function writeDebugWebHttpd() {
+	local out=$1
 	{
 		printf '#!/bin/sh\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\nexport PATH\nPORT=%s\nTOKEN=%s\n' "$webPort" "$webPath"
 		cat <<'DI_HTTPD'
@@ -458,12 +510,13 @@ case "$raw_target" in
 esac
 read_log() {
     tmp="/tmp/web-log.$$"
-    trap 'rm -f "$tmp"' EXIT
-    if [ -r /var/log/syslog ]; then
-        tr '\r' '\n' < /var/log/syslog | grep -Fiv -e password -e crypted -e token -e shadow -e secret > "$tmp" || :
-    else
-        : > "$tmp"
-    fi
+    trap 'rm -f "$tmp" "$tmp.f"' EXIT
+    : > "$tmp"
+    for f in /tmp/installnet-dd.log /var/log/installnet.log /var/log/syslog /var/log/messages; do
+        [ -r "$f" ] && tr '\r' '\n' < "$f" >> "$tmp"
+    done
+    grep -Fiv -e password -e crypted -e token -e shadow -e secret "$tmp" > "$tmp.f" || :
+    mv -f "$tmp.f" "$tmp"
 }
 case "$path" in
     "/$TOKEN"|"/$TOKEN/")
@@ -509,9 +562,13 @@ case "$path" in
         ;;
 esac
 DI_HTTPD
-	} >"$cfg/httpd" || die 'Cannot stage installer web server.'
-	chmod 755 "$cfg/httpd" || die 'Cannot enable installer web server.'
-	cat >"$cfg/index.html" <<'DI_HTML' || die 'Cannot stage installer web page.'
+	} >"$out" || die 'Cannot stage installer web server.'
+	chmod 755 "$out" || die 'Cannot enable installer web server.'
+}
+
+function writeDebugWebHtml() {
+	local out=$1
+	cat >"$out" <<'DI_HTML' || die 'Cannot stage installer web page.'
 <!doctype html>
 <html lang="zh-CN">
 <head>
@@ -615,31 +672,162 @@ poll();
 </body>
 </html>
 DI_HTML
-	chmod 644 "$cfg/index.html" || die 'Cannot set installer web page permissions.'
-	cat >"$start/S55installnet-web" <<DI_START || die 'Cannot stage installer web startup.'
+	chmod 644 "$out" || die 'Cannot set installer web page permissions.'
+}
+
+function writeDebugWebPy() {
+	local out=$1
+	{
+		printf '#!/usr/bin/env python3\nPORT = %s\nTOKEN = "%s"\n' "$webPort" "$webPath"
+		cat <<'DI_PY'
+import os, re, socket, subprocess, urllib.parse
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+LOGS = ("/tmp/anaconda.log", "/tmp/packaging.log", "/tmp/program.log", "/tmp/syslog")
+REDACT = ("password", "crypted", "token", "shadow", "secret")
+ERR_RE = re.compile(r"error|fail|fatal|unable|timeout|out of memory|not found", re.I)
+def read_logs():
+    lines = []
+    for path in LOGS:
+        if os.path.isfile(path):
+            try:
+                with open(path, "r", encoding="utf-8", errors="replace") as f:
+                    for ln in f.read().replace("\r", "\n").splitlines():
+                        low = ln.lower()
+                        if not any(k in low for k in REDACT):
+                            lines.append(ln)
+            except OSError:
+                pass
+    return lines
+def cmd(args):
+    try:
+        return subprocess.check_output(args, stderr=subprocess.STDOUT, timeout=4).decode("utf-8", "replace")
+    except Exception as e:
+        return str(e) + "\n"
+class H(BaseHTTPRequestHandler):
+    def log_message(self, *a): pass
+    def _send(self, code, body, ctype="text/plain; charset=utf-8", extra=None):
+        data = body.encode("utf-8") if isinstance(body, str) else body
+        self.send_response(code)
+        self.send_header("Content-Type", ctype)
+        self.send_header("Content-Length", str(len(data)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        if extra:
+            for k, v in extra.items(): self.send_header(k, v)
+        self.end_headers()
+        self.wfile.write(data)
+    def do_GET(self):
+        p = urllib.parse.urlsplit(self.path)
+        if p.path in (f"/{TOKEN}", f"/{TOKEN}/"):
+            with open("/etc/installnet-web/index.html", "rb") as f:
+                self._send(200, f.read(), "text/html; charset=utf-8")
+        elif p.path == f"/{TOKEN}/log":
+            lines = read_logs(); total = len(lines)
+            q = urllib.parse.parse_qs(p.query)
+            raw = q.get("from", ["0"])[0]
+            start = int(raw) if raw.isdigit() else 0
+            if start > total: start = 0
+            out = ("\n".join(lines[start:]) + "\n") if total > start else ""
+            self._send(200, out, extra={"X-Log-Lines": str(total)})
+        elif p.path == f"/{TOKEN}/errors":
+            errs = [ln for ln in read_logs() if ERR_RE.search(ln)][-120:]
+            self._send(200, ("\n".join(errs) + "\n") if errs else "")
+        elif p.path == f"/{TOKEN}/status":
+            parts = ["--- Memory ---\n", cmd(["free"]), "--- Network ---\n", cmd(["ip", "addr"]), cmd(["ip", "route"]), cmd(["ip", "-6", "route"])]
+            try:
+                with open("/etc/resolv.conf", "r", encoding="utf-8", errors="replace") as f: parts.append(f.read())
+            except OSError: parts.append("DNS not configured yet.\n")
+            parts += ["--- Disk ---\n"]
+            try:
+                with open("/proc/partitions", "r", encoding="utf-8", errors="replace") as f: parts.append(f.read())
+            except OSError: pass
+            parts += [cmd(["df", "-h"]), "--- Processes ---\n", cmd(["ps", "aux"])]
+            self._send(200, "".join(parts))
+        else:
+            self._send(404, "Not Found\n")
+    def do_POST(self): self._send(405, "Method Not Allowed\n")
+    def do_HEAD(self): self._send(405, "Method Not Allowed\n")
+    def do_PUT(self): self._send(405, "Method Not Allowed\n")
+    def do_DELETE(self): self._send(405, "Method Not Allowed\n")
+class S6(ThreadingHTTPServer):
+    address_family = socket.AF_INET6
+    def server_bind(self):
+        self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        super().server_bind()
+try:
+    S6(("::", PORT), H).serve_forever()
+except OSError:
+    ThreadingHTTPServer(("0.0.0.0", PORT), H).serve_forever()
+DI_PY
+	} >"$out" || die 'Cannot stage Anaconda web server.'
+	chmod 755 "$out" || die 'Cannot enable Anaconda web server.'
+}
+
+function prepareDebugWeb() {
+	shouldEnableDebugWeb || return 0
+	local ram="$bootWork/boot" cfg="$bootWork/boot/etc/installnet-web" start line
+	webPath=$(openssl rand -base64 48 | tr -dc 'A-Za-z0-9' | head -c 6) || die 'Cannot generate web log token.'
+	[[ $webPath =~ ^[A-Za-z0-9]{6}$ ]] || die 'Invalid web log token.'
+	case $linux_relese in
+		debian|kali|ubuntu)
+			start="$ram/usr/lib/debian-installer-startup.d"
+			[[ -d $start ]] || start="$ram/lib/debian-installer-startup.d"
+			if [[ ! -f $start/S60auto-install || -L $start ]] || [[ ! -e $ram/usr/bin/nc && ! -L $ram/usr/bin/nc && ! -e $ram/bin/nc && ! -L $ram/bin/nc ]]; then
+				[[ $webLogExplicit == 1 ]] && die 'Unsupported Debian installer layout or missing nc for web log.'
+				webPath=''; return 0
+			fi
+			mkdir -m 755 "$cfg" || die 'Cannot create installer web log directory.'
+			writeDebugWebHttpd "$cfg/httpd"
+			writeDebugWebHtml "$cfg/index.html"
+			cat >"$start/S55installnet-web" <<DI_START || die 'Cannot stage installer web startup.'
 #!/bin/sh
-# Run independently of netcfg and debconf. Wildcard listeners become reachable
-# when the installer obtains a route. Never start this server in /target.
 /etc/installnet-web/httpd --watch </dev/null >/dev/null 2>&1 &
 logger -t installnet-web 'Installer web log listening on port $webPort.'
 exit 0
 DI_START
-	chmod 755 "$start/S55installnet-web" || die 'Cannot enable installer web startup.'
-}
-
-function showDebugWeb() {
-	local host portSuffix=''
-	if [[ -n ${IPv4:-} && ${IPStackType:-} != IPv6Stack ]]; then
-		host=$IPv4
-	elif [[ -n ${ip6Addr:-} ]]; then
-		host="[$ip6Addr]"
-	else
-		host=HOST
-	fi
-	[[ $webPort == 80 ]] || portSuffix=":$webPort"
-	printf '\n[Installer Web Log] Read-only live progress (during installation only).\n'
-	printf 'URL: http://%s%s/%s\n' "$host" "$portSuffix" "$webPath"
-	printf 'Note: NAT/firewall hosts must forward external TCP to port %s. Disappears after reboot.\n' "$webPort"
+			chmod 755 "$start/S55installnet-web" || die 'Cannot enable installer web startup.'
+			;;
+		alpinelinux)
+			[[ -f $ram/init ]] && line=$(grep -E -n '^exec (/bin/busybox )?switch_root' "$ram/init" | tail -n 1 | cut -d: -f1)
+			if [[ ! ${line:-} =~ ^[1-9][0-9]*$ ]]; then
+				[[ $webLogExplicit == 1 ]] && die 'Unknown Alpine init format for web log.'
+				webPath=''; return 0
+			fi
+			mkdir -m 755 -p "$cfg" || die 'Cannot create installer web log directory.'
+			writeDebugWebHttpd "$cfg/httpd"
+			writeDebugWebHtml "$cfg/index.html"
+			cat >"$ram/installnet-web.start" <<'ALP_START' || die 'Cannot stage Alpine web startup.'
+#!/bin/sh
+/etc/installnet-web/httpd --watch </dev/null >/dev/null 2>&1 &
+exit 0
+ALP_START
+			chmod 755 "$ram/installnet-web.start" || die 'Cannot enable Alpine web startup.'
+			line=$((line - 1))
+			cat <<'EOF' | sed -i "${line}r /dev/stdin" "$ram/init"
+if [ -f /installnet-web.start ]; then
+    mkdir -p "$sysroot/etc/local.d" "$sysroot/etc/installnet-web" || exit 1
+    cp /etc/installnet-web/httpd /etc/installnet-web/index.html "$sysroot/etc/installnet-web/" || exit 1
+    cp /installnet-web.start "$sysroot/etc/local.d/00-installnet-web.start" || exit 1
+    chmod 755 "$sysroot/etc/installnet-web/httpd" "$sysroot/etc/local.d/00-installnet-web.start" || exit 1
+    ln -sf /etc/init.d/local "$sysroot/etc/runlevels/default/local" || exit 1
+fi
+EOF
+			bash -n "$ram/init" || die 'Invalid Alpine init after web log hook.'
+			;;
+		centos|rockylinux|almalinux|fedora)
+			[[ -f $ram/ks.cfg ]] || { [[ $webLogExplicit == 1 ]] && die 'Missing ks.cfg for web log.'; webPath=''; return 0; }
+			mkdir -m 755 -p "$cfg" || die 'Cannot create installer web log directory.'
+			writeDebugWebPy "$cfg/httpd.py"
+			writeDebugWebHtml "$cfg/index.html"
+			{
+				printf '%s\n' '%pre --interpreter=/bin/sh' 'python3 /etc/installnet-web/httpd.py </dev/null >/dev/null 2>&1 &' '%end' ''
+				cat "$ram/ks.cfg"
+			} >"$ram/ks.cfg.new" && mv -f "$ram/ks.cfg.new" "$ram/ks.cfg" || die 'Cannot inject Anaconda web log hook.'
+			;;
+		*)
+			webPath=''
+			;;
+	esac
 }
 
 validateDebugWeb
@@ -3666,6 +3854,9 @@ function writeDebianDD() {
 	chmod 600 "${bootWork}/boot/root/installnet.dd" || return 1
 	cat >"${bootWork}/boot/installnet-dd" <<'INSTALLNET_DEBIAN_DD'
 #!/bin/sh
+touch /tmp/installnet-dd.log
+tail -n +1 -f /tmp/installnet-dd.log >/dev/console 2>&1 &
+exec >>/tmp/installnet-dd.log 2>&1
 verify_target() {
     [ -b "$IncDisk" ] || return 1
     dev=/sys/class/block/${IncDisk##*/}
@@ -3723,7 +3914,9 @@ function writeLocalStage() {
 #
 # Alpine Linux use "ash" as the default shell.
 
-exec >/dev/console 2>&1
+touch /var/log/installnet.log
+tail -n +1 -f /var/log/installnet.log >/dev/console 2>&1 &
+exec >>/var/log/installnet.log 2>&1
 fail() { echo "[InstallNET] $*; stopped, DO NOT reboot." >&2; exit 1; }
 verify_target() {
     [ -b "$IncDisk" ] || return 1
@@ -3952,7 +4145,9 @@ INSTALLNET_ALPINE_STAGE
 #
 # Alpine Linux use "ash" as the default shell.
 
-exec >/dev/console 2>&1
+touch /var/log/installnet.log
+tail -n +1 -f /var/log/installnet.log >/dev/console 2>&1 &
+exec >>/var/log/installnet.log 2>&1
 fail() { echo "[InstallNET] $*; stopped, DO NOT reboot." >&2; exit 1; }
 verify_target() {
     [ -b "$IncDisk" ] || return 1
@@ -4096,7 +4291,9 @@ INSTALLNET_WINDOWS_STAGE
 #
 # Alpine Linux use "ash" as the default shell.
 
-exec >/dev/console 2>&1
+touch /var/log/installnet.log
+tail -n +1 -f /var/log/installnet.log >/dev/console 2>&1 &
+exec >>/var/log/installnet.log 2>&1
 fail() { echo "[InstallNET] $*; stopped, DO NOT reboot." >&2; exit 1; }
 verify_target() {
     [ -b "$IncDisk" ] || return 1
@@ -4458,7 +4655,9 @@ INSTALLNET_UBUNTU_STAGE
 #
 # Alpine Linux use "ash" as the default shell.
 
-exec >/dev/console 2>&1
+touch /var/log/installnet.log
+tail -n +1 -f /var/log/installnet.log >/dev/console 2>&1 &
+exec >>/var/log/installnet.log 2>&1
 fail() { echo "[InstallNET] $*; stopped, DO NOT reboot." >&2; exit 1; }
 verify_target() {
     [ -b "$IncDisk" ] || return 1
