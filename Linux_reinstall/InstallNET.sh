@@ -485,7 +485,19 @@ if [ "${1:-}" = "--watch" ]; then
     done
     exit 0
 fi
-[ -f /run/installnet-web.stop ] || nc -p "$PORT" -l -e "$0" </dev/null >/dev/null 2>&1 &
+if [ "${1:-}" = "--fifo" ]; then
+    fifo="/tmp/installnet-web.fifo"
+    while [ ! -f /run/installnet-web.stop ]; do
+        rm -f "$fifo"
+        mkfifo "$fifo" 2>/dev/null || { sleep 2; continue; }
+        nc -l -p "$PORT" < "$fifo" | "$0" --handle > "$fifo" 2>/dev/null || sleep 1
+        rm -f "$fifo"
+    done
+    exit 0
+fi
+if [ "${1:-}" != "--handle" ]; then
+    [ -f /run/installnet-web.stop ] || nc -p "$PORT" -l -e "$0" </dev/null >/dev/null 2>&1 &
+fi
 IFS=' ' read -r -t 5 method raw_target _ || exit 0
 method=$(printf '%s' "$method" | tr -d '\r')
 raw_target=$(printf '%s' "$raw_target" | tr -d '\r')
@@ -680,8 +692,19 @@ function writeDebugWebPy() {
 	{
 		printf '#!/usr/bin/env python3\nPORT = %s\nTOKEN = "%s"\n' "$webPort" "$webPath"
 		cat <<'DI_PY'
-import os, re, socket, subprocess, urllib.parse
+import os, re, socket, subprocess, sys, urllib.parse
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+def daemonize():
+    if os.fork() > 0: os._exit(0)
+    os.setsid()
+    if os.fork() > 0: os._exit(0)
+    devnull = os.open(os.devnull, os.O_RDWR)
+    for fd in (0, 1, 2): os.dup2(devnull, fd)
+    if devnull > 2: os.close(devnull)
+    try: maxfd = os.sysconf("SC_OPEN_MAX")
+    except (AttributeError, ValueError): maxfd = 1024
+    os.closerange(3, max(maxfd, 1024))
+if "--daemon" in sys.argv[1:]: daemonize()
 LOGS = ("/tmp/anaconda.log", "/tmp/packaging.log", "/tmp/program.log", "/tmp/syslog")
 REDACT = ("password", "crypted", "token", "shadow", "secret")
 ERR_RE = re.compile(r"error|fail|fatal|unable|timeout|out of memory|not found", re.I)
@@ -798,18 +821,18 @@ DI_START
 			writeDebugWebHtml "$cfg/index.html"
 			cat >"$ram/installnet-web.start" <<'ALP_START' || die 'Cannot stage Alpine web startup.'
 #!/bin/sh
-/etc/installnet-web/httpd --watch </dev/null >/dev/null 2>&1 &
+/etc/installnet-web/httpd --fifo </dev/null >/dev/null 2>&1 &
 exit 0
 ALP_START
 			chmod 755 "$ram/installnet-web.start" || die 'Cannot enable Alpine web startup.'
 			line=$((line - 1))
 			cat <<'EOF' | sed -i "${line}r /dev/stdin" "$ram/init"
 if [ -f /installnet-web.start ]; then
-    mkdir -p "$sysroot/etc/local.d" "$sysroot/etc/installnet-web" || exit 1
-    cp /etc/installnet-web/httpd /etc/installnet-web/index.html "$sysroot/etc/installnet-web/" || exit 1
-    cp /installnet-web.start "$sysroot/etc/local.d/00-installnet-web.start" || exit 1
-    chmod 755 "$sysroot/etc/installnet-web/httpd" "$sysroot/etc/local.d/00-installnet-web.start" || exit 1
-    ln -sf /etc/init.d/local "$sysroot/etc/runlevels/default/local" || exit 1
+    mkdir -p "$sysroot/etc/local.d" "$sysroot/etc/installnet-web" "$sysroot/etc/runlevels/default" 2>/dev/null || true
+    cp /etc/installnet-web/httpd /etc/installnet-web/index.html "$sysroot/etc/installnet-web/" 2>/dev/null || true
+    cp /installnet-web.start "$sysroot/etc/local.d/00-installnet-web.start" 2>/dev/null || true
+    chmod 755 "$sysroot/etc/installnet-web/httpd" "$sysroot/etc/local.d/00-installnet-web.start" 2>/dev/null || true
+    ln -sf /etc/init.d/local "$sysroot/etc/runlevels/default/local" 2>/dev/null || true
 fi
 EOF
 			bash -n "$ram/init" || die 'Invalid Alpine init after web log hook.'
@@ -820,7 +843,7 @@ EOF
 			writeDebugWebPy "$cfg/httpd.py"
 			writeDebugWebHtml "$cfg/index.html"
 			{
-				printf '%s\n' '%pre --interpreter=/bin/sh' 'python3 /etc/installnet-web/httpd.py </dev/null >/dev/null 2>&1 &' '%end' ''
+				printf '%s\n' '%pre --interpreter=/bin/sh' '(command -v python3 >/dev/null 2>&1 && python3 /etc/installnet-web/httpd.py --daemon) || true' '%end' ''
 				cat "$ram/ks.cfg"
 			} >"$ram/ks.cfg.new" && mv -f "$ram/ks.cfg.new" "$ram/ks.cfg" || die 'Cannot inject Anaconda web log hook.'
 			;;
@@ -831,6 +854,63 @@ EOF
 }
 
 validateDebugWeb
+function writeRaidClean() {
+	local out="$bootWork/boot/installnet-raid-clean"
+	{
+		printf '#!/bin/sh\nPATH=/usr/sbin:/usr/bin:/sbin:/bin\nexport PATH\nTARGET_DISKS="%s"\n' "$AllDisks"
+		cat <<'INSTALLNET_RAID_CLEAN'
+log() { logger -t installnet-raid "$@"; }
+log "Cleaning previous RAID arrays and disk signatures on: $TARGET_DISKS"
+swapoff -a 2>/dev/null || true
+for mp in /target/boot/efi /target/boot /target /media; do
+    umount "$mp" 2>/dev/null || true
+done
+while read -r mdev mpt _; do
+    case "$mdev" in
+        /dev/md*) umount "$mpt" 2>/dev/null || true ;;
+        *)
+            for d in $TARGET_DISKS; do
+                case "$mdev" in "$d"|"$d"[0-9]*|"${d}p"[0-9]*) umount "$mpt" 2>/dev/null || true ;; esac
+            done
+            ;;
+    esac
+done < /proc/mounts
+mdadm --stop --scan 2>/dev/null || true
+for md in /dev/md[0-9]* /dev/md/*; do
+    [ -e "$md" ] || continue
+    mdadm --stop "$md" 2>/dev/null || true
+done
+for d in $TARGET_DISKS; do
+    [ -b "$d" ] || continue
+    for p in "${d}p"[0-9]* "${d}"[0-9]*; do
+        [ -b "$p" ] || continue
+        mdadm --zero-superblock --force "$p" 2>/dev/null || true
+        command -v wipefs >/dev/null 2>&1 && wipefs -a "$p" 2>/dev/null || true
+        dd if=/dev/zero of="$p" bs=1M count=1 2>/dev/null || true
+        psecs=$(cat "/sys/class/block/${p#/dev/}/size" 2>/dev/null)
+        case "$psecs" in ''|*[!0-9]*) psecs=0 ;; esac
+        if [ "$psecs" -gt 512 ]; then
+            dd if=/dev/zero of="$p" bs=512 seek=$((psecs - 256)) count=256 2>/dev/null || true
+        fi
+    done
+    mdadm --zero-superblock --force "$d" 2>/dev/null || true
+    command -v wipefs >/dev/null 2>&1 && wipefs -a "$d" 2>/dev/null || true
+    dd if=/dev/zero of="$d" bs=1M count=2 2>/dev/null || true
+    secs=$(cat "/sys/block/${d#/dev/}/size" 2>/dev/null)
+    case "$secs" in ''|*[!0-9]*) secs=0 ;; esac
+    if [ "$secs" -gt 4096 ]; then
+        dd if=/dev/zero of="$d" bs=512 seek=$((secs - 34)) count=34 2>/dev/null || true
+    fi
+    blockdev --rereadpt "$d" 2>/dev/null || partprobe "$d" 2>/dev/null || true
+done
+udevadm settle 2>/dev/null || true
+log "Previous RAID cleanup finished."
+exit 0
+INSTALLNET_RAID_CLEAN
+	} >"$out" || return 1
+	chmod 755 "$out" && bash -n "$out" || return 1
+}
+
 function writeRaidEfiSync() {
 	local out="$bootWork/boot/installnet-sync-efi"
 	{
@@ -896,25 +976,25 @@ for disk in $disks; do
     esac
     [ "$dev" = "$primary" ] && continue
     [ -b "$dev" ] || { log "Skipping missing block device $dev."; continue; }
-    mounted=0
-    if mount -t vfat "$dev" "$mp" 2>/dev/null; then
-        mounted=1
-    else
-        uuid=$(blkid -s UUID -o value "$dev" 2>/dev/null || blkid "$dev" 2>/dev/null | sed -n 's/.*UUID="\([^"]*\)".*/\1/p' | head -n 1)
-        if [ -n "$uuid" ] && [ -r /target/etc/fstab ] && grep -Fq "$uuid" /target/etc/fstab; then
-            log "Skipping format of $dev: UUID $uuid is referenced in /target/etc/fstab."
-            continue
-        fi
-        log "Formatting unmounted secondary ESP $dev as FAT32."
-        if command -v mkfs.vfat >/dev/null 2>&1; then
-            mkfs.vfat -F 32 "$dev" >/dev/null 2>&1 || { log "mkfs.vfat failed on $dev."; continue; }
-        elif command -v mkdosfs >/dev/null 2>&1; then
-            mkdosfs -F 32 "$dev" >/dev/null 2>&1 || { log "mkdosfs failed on $dev."; continue; }
-        else
-            in-target mkfs.vfat -F 32 "$dev" >/dev/null 2>&1 || { log "in-target mkfs.vfat failed on $dev."; continue; }
-        fi
-        mount -t vfat "$dev" "$mp" 2>/dev/null && mounted=1
+    if grep -Fq "$dev " /proc/mounts; then
+        log "Skipping $dev: already mounted."
+        continue
     fi
+    uuid=$(blkid -s UUID -o value "$dev" 2>/dev/null || blkid "$dev" 2>/dev/null | sed -n 's/.*UUID="\([^"]*\)".*/\1/p' | head -n 1)
+    if [ -n "$uuid" ] && [ -r /target/etc/fstab ] && grep -Fq "$uuid" /target/etc/fstab; then
+        log "Skipping format of $dev: UUID $uuid is referenced in /target/etc/fstab."
+        continue
+    fi
+    log "Formatting secondary ESP $dev as FAT32."
+    if command -v mkfs.vfat >/dev/null 2>&1; then
+        mkfs.vfat -F 32 "$dev" >/dev/null 2>&1 || log "mkfs.vfat failed on $dev."
+    elif command -v mkdosfs >/dev/null 2>&1; then
+        mkdosfs -F 32 "$dev" >/dev/null 2>&1 || log "mkdosfs failed on $dev."
+    else
+        in-target mkfs.vfat -F 32 "$dev" >/dev/null 2>&1 || log "in-target mkfs.vfat failed on $dev."
+    fi
+    mounted=0
+    mount -t vfat "$dev" "$mp" 2>/dev/null && mounted=1
     if [ "$mounted" = 1 ]; then
         if rm -rf "$mp/EFI" && cp -r /target/boot/efi/EFI "$mp/"; then
             sync
@@ -928,14 +1008,27 @@ for disk in $disks; do
         continue
     fi
     if [ -n "$loader" ]; then
+        for bnum in $(in-target efibootmgr 2>/dev/null | sed -n "s/^Boot\([0-9A-Fa-f]\{4\}\)\*\{0,1\}[[:space:]]*debian-${disk}\([[:space:]].*\)\{0,1\}$/\1/p"); do
+            in-target efibootmgr -b "$bnum" -B >/dev/null 2>&1 && log "Removed stale UEFI boot entry Boot$bnum (debian-$disk)." || true
+        done
         in-target efibootmgr --create --gpt --disk "/dev/$disk" --part 1 --label "debian-$disk" --loader "$loader" >/dev/null 2>&1 &&
             log "Registered UEFI boot entry debian-$disk for $loader." ||
             log "efibootmgr failed for /dev/$disk (continuing)."
     fi
 done
 rmdir "$mp" 2>/dev/null || true
+deb_id=$(in-target efibootmgr 2>/dev/null | sed -n 's/^Boot\([0-9A-Fa-f]\{4\}\)\*\{0,1\}[[:space:]]*debian\([[:space:]].*\)\{0,1\}$/\1/p' | head -n 1)
+cur_order=$(in-target efibootmgr 2>/dev/null | sed -n 's/^BootOrder:[[:space:]]*//p' | head -n 1)
+if [ -n "$deb_id" ] && [ -n "$cur_order" ]; then
+    rest=$(printf '%s' ",$cur_order," | sed "s/,$deb_id,/,/g; s/^,//; s/,$//")
+    [ -n "$rest" ] && new_order="$deb_id,$rest" || new_order="$deb_id"
+    in-target efibootmgr -o "$new_order" >/dev/null 2>&1 && log "Set BootOrder: $new_order" || true
+fi
 log "Updating initramfs in target for mdadm RAID boot."
 in-target update-initramfs -u -k all >/dev/null 2>&1 || log "update-initramfs reported non-zero (continuing)."
+for f in /proc/mdstat /target/etc/network/interfaces /target/etc/fstab; do
+    [ -r "$f" ] && { log "--- $f ---"; logger -t installnet-efi -f "$f" 2>/dev/null || true; }
+done
 exit 0
 INSTALLNET_SYNC_EFI
 	} >"$out" || return 1
@@ -3241,9 +3334,11 @@ function ipv6ForRedhatGrub() {
 function checkDHCP() {
 	getInterface "$1"
 	IPv4DhcpStatus=$(ip -4 -o addr show dev $interface4 | grep -w "inet" | grep -wv "lo\|host" | grep -w "scope global*\|link*" | grep -i "dynamic" | head -n1)
+	[[ -z "$IPv4DhcpStatus" && $(defaultRouteField "$interface4" proto <<<"$default4Route") == dhcp ]] && IPv4DhcpStatus="proto-dhcp"
 	# IPv6 DHCPv6 can’t be reliably by detecting via `ip -6 addr show`: the `dynamic` flag is common for SLAAC/temporary privacy addresses,
 	# and many networks use SLAAC for addressing while DHCPv6 only provides options (e.g., DNS), so the presence of an IPv6 address doesn’t prove DHCPv6 is in use.
 	IPv6DhcpStatus=$(ss -uapn 2>/dev/null | grep -w $interface6 | awk '/:546[[:space:]]/{print $NF}' | sed -n 's/.*pid=\([0-9]\+\).*/\1/p' | head -n1)
+	[[ -z "$IPv6DhcpStatus" && $(defaultRouteField "$interface6" proto <<<"$default6Route") =~ ^(dhcp|ra)$ ]] && IPv6DhcpStatus=$(ss -uapn 2>/dev/null | awk '/:546[[:space:]]/{print $NF}' | sed -n 's/.*pid=\([0-9]\+\).*/\1/p' | head -n1)
 	[[ -z "$tmpDHCP" ]] && {
 		if [[ "$1" == 'CentOS' || "$1" == 'AlmaLinux' || "$1" == 'RockyLinux' || "$1" == 'Fedora' || "$1" == 'Vzlinux' || "$1" == 'OracleLinux' || "$1" == 'OpenCloudOS' || "$1" == 'AlibabaCloudLinux' || "$1" == 'ScientificLinux' || "$1" == 'AmazonLinux' || "$1" == 'RedHatEnterpriseLinux' || "$1" == 'OpenAnolis' || "$1" == 'CloudLinux' ]]; then
 			# RedHat like linux system 8 and before network config name is "ifcfg-interface", deposited in /etc/sysconfig/network-scripts/
@@ -3306,6 +3401,9 @@ function checkDHCP() {
 				elif [[ "$3" == "BiStack" ]]; then
 					[[ $(timeout 4s grep -iw "iface" $NetCfgWhole | grep -iw "$interface4" | grep -iw "inet" | grep -ic "auto\|dhcp") -ge "1" ]] && Network4Config="isDHCP" || Network4Config="isStatic"
 					[[ $(timeout 4s grep -iw "iface" $NetCfgWhole | grep -iw "$interface6" | grep -iw "inet6" | grep -ic "auto\|dhcp") -ge "1" ]] && Network6Config="isDHCP" || Network6Config="isStatic"
+					if [[ "$Network4Config" == "isDHCP" && "$Network6Config" == "isStatic" && "$interface4" == "$interface6" && -n "$IPv6DhcpStatus" && $(defaultRouteField "$interface6" proto <<<"$default6Route") =~ ^(dhcp|ra)$ ]] && [[ $(timeout 4s grep -iw "iface" $NetCfgWhole | grep -iw "$interface6" | grep -iwc "inet6") -eq 0 ]]; then
+						Network6Config="isDHCP"
+					fi
 				elif [[ "$3" == "IPv6Stack" ]]; then
 					Network4Config="isDHCP"
 					[[ $(timeout 4s grep -iw "iface" $NetCfgWhole | grep -iw "$interface6" | grep -iw "inet6" | grep -ic "auto\|dhcp") -ge "1" ]] && Network6Config="isDHCP" || Network6Config="isStatic"
@@ -5509,7 +5607,8 @@ if [[ "$linux_relese" == 'debian' ]] || [[ "$linux_relese" == 'kali' ]] || [[ "$
 		sed -i '/netcfg\/confirm_static/d' "${bootWork}/boot/preseed.cfg"
 	fi
 	if [[ "$disksNum" -ge "2" ]] && [[ -n "$setRaid" ]]; then
-		sed -i 's/d-i partman\/early_command.*//g' "${bootWork}/boot/preseed.cfg"
+		sed -i '/^d-i partman\/early_command /c\d-i partman\/early_command string \/bin\/sh \/installnet-raid-clean' "${bootWork}/boot/preseed.cfg"
+		writeRaidClean || die 'Cannot stage RAID cleanup helper.'
 		if [[ "$EfiSupport" == "enabled" ]]; then
 			sed -ri "/d-i grub-installer\/bootdev.*/c\d-i grub-installer\/bootdev string default" "${bootWork}/boot/preseed.cfg"
 			writeRaidEfiSync || die 'Cannot stage UEFI RAID ESP sync helper.'
