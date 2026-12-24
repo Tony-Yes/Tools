@@ -3456,8 +3456,18 @@ function DebianModifiedPreseed() {
 			else
 				[[ "$BurnIrregularIpv4Status" == "1" ]] && BurnIrregularIpv4Gate="$1 sed -i '\$a\\\tgateway $actualIp4Gate' $2;"
 				if [[ "$Network6Config" == "isDHCP" ]]; then
-					SupportIPv6orIPv4="$1 sed -i '\$aiface $interface inet6 dhcp' $2;"
-					[[ -n "$interface4" && -n "$interface6" && "$interface4" != "$interface6" ]] && SupportIPv6orIPv4="$1 sed -i '\$a\ ' $2; $1 sed -i '\$aallow-hotplug $interface6' $2; $1 sed -i '\$aiface $interface6 inet6 dhcp' $2;"
+					if [[ "$linux_relese" == "debian" && ( ( "$DebianDistNum" =~ ^[0-9]+$ && "$DebianDistNum" -ge 13 ) || "$DIST" == trixie || "$DIST" == forky ) ]]; then
+						if [[ -n "$interface4" && -n "$interface6" && "$interface4" != "$interface6" ]]; then
+							SupportIPv6orIPv4="$1 sed -i '\$a\ ' $2; $1 sed -i '\$aallow-hotplug $interface6' $2; $1 sed -i '\$aiface $interface6 inet6 auto' $2;"
+						elif [[ "$Network4Config" != "isDHCP" ]]; then
+							SupportIPv6orIPv4="$1 sed -i '\$aiface $interface inet6 auto' $2;"
+						else
+							SupportIPv6orIPv4=""
+						fi
+					else
+						SupportIPv6orIPv4="$1 sed -i '\$aiface $interface inet6 dhcp' $2;"
+						[[ -n "$interface4" && -n "$interface6" && "$interface4" != "$interface6" ]] && SupportIPv6orIPv4="$1 sed -i '\$a\ ' $2; $1 sed -i '\$aallow-hotplug $interface6' $2; $1 sed -i '\$aiface $interface6 inet6 dhcp' $2;"
+					fi
 					ReplaceActualIpPrefix="$1 sed -ri \"s/address $ipAddr\/$ipPrefix/address $ipAddr\/$actualIp4Prefix/g\" $2;"
 				elif [[ "$Network6Config" == "isStatic" ]]; then
 					SupportIPv6orIPv4="$1 sed -i '\$aiface $interface inet6 static' $2; $1 sed -i '\$a\\\taddress $ip6Addr' $2; $1 sed -i '\$a\\\tnetmask $ip6Mask' $2; $1 sed -i '\$a\\\tgateway $ip6Gate' $2; $1 sed -i '\$a\\\tdns-nameservers $ip6DNS' $2;"
